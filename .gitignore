@@ -1,0 +1,19 @@
+# Python
+__pycache__/
+*.pyc
+.env
+chroma_db/
+uploads/
+hf_cache/
+modelscope_cache/
+models/
+.ipynb_checkpoints/
+
+# React front-end (如果 frontend-react 存在)
+frontend-react/node_modules/
+frontend-react/dist/
+frontend-react/.env.local
+
+# IDE
+.vscode/
+.idea/
