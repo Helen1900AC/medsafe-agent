@@ -16,7 +16,14 @@ class RagToolInput(BaseModel):
     """医疗科普 / 用药安全检索工具的输入"""
     query: str
     top_k: int = 3
-
+    
+class ToolCallItem(BaseModel):          
+    id: str
+    tool: str
+    input: str
+    output: str
+    duration: int
+    status: str
 
 class RagToolOutput(BaseModel):
     """医疗科普 / 用药安全检索工具的输出"""
@@ -25,6 +32,8 @@ class RagToolOutput(BaseModel):
     answer: str
     sources: List[SourceItem]
     error_message: Optional[str] = None
+    tool_calls: List[ToolCallItem] = []  
+    reasoning_steps: Optional[List[Dict]] = []
 
 
 class RiskCheckInput(BaseModel):

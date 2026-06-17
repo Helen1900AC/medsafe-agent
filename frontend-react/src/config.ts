@@ -1,7 +1,7 @@
 // src/config.ts
 
-// 开发环境：通过 SSH 隧道访问 AutoDL 云端后端
-export const API_BASE_URL = 'http://localhost:6006';
+// 开发环境：使用 Vite 代理（相对路径）
+export const API_BASE_URL = '';   // 或 '/api'
 
 export const API_ENDPOINTS = {
   chat: `${API_BASE_URL}/api/chat`,

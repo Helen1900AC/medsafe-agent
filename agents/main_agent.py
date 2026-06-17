@@ -1,5 +1,5 @@
 # agents/main_agent.py
-from typing import Any, Dict
+from typing import Any, Dict, List
 
 
 try:
@@ -133,7 +133,15 @@ def main_agent(query: str, top_k: int = 3) -> Dict[str, Any]:
     """
     query = (query or "").strip()
 
+    # ===== 新增：推理步骤记录 =====
+    reasoning_steps: List[Dict[str, Any]] = []
+
     if not query:
+        reasoning_steps.append({
+            "step": "input_validation",
+            "description": "输入为空",
+            "output": {"valid": False}
+        })
         return {
             "success": False,
             "route": "main_agent",
@@ -144,14 +152,30 @@ def main_agent(query: str, top_k: int = 3) -> Dict[str, Any]:
             "risk_reason": "用户输入为空。",
             "has_reliable_evidence": False,
             "error_message": "empty query",
+            "reasoning_steps": reasoning_steps,  # 新增
         }
 
     # 1. 前置风险检测
+    reasoning_steps.append({
+        "step": "risk_check",
+        "description": "调用风险信号检测器",
+        "input": query,
+        "output": {"status": "调用中"}
+    })
     risk_result = _call_risk_signal_checker(query)
     risk_level = _get_value(risk_result, "risk_level", "low")
+    reasoning_steps[-1]["output"] = {
+        "risk_level": risk_level,
+        "risk_reason": _get_value(risk_result, "risk_reason", "")
+    }
 
     # 2. high 风险直接走安全 Agent
     if risk_level == "high":
+        reasoning_steps.append({
+            "step": "route_decision",
+            "description": f"风险等级为 {risk_level}，路由到 safety_agent",
+            "output": {"route": "safety_agent"}
+        })
         result = safety_agent(
             query=query,
             risk_result=risk_result,
@@ -161,13 +185,29 @@ def main_agent(query: str, top_k: int = 3) -> Dict[str, Any]:
             tool_called=["risk_signal_checker"],
         )
         result["intent"] = "safety"
+        # 合并子 Agent 的推理步骤（如果存在）
+        if "reasoning_steps" in result and isinstance(result["reasoning_steps"], list):
+            reasoning_steps.extend(result["reasoning_steps"])
+        result["reasoning_steps"] = reasoning_steps
         return result
 
     # 3. 意图分类
+    reasoning_steps.append({
+        "step": "intent_classification",
+        "description": "LLM 意图分类",
+        "input": query,
+        "output": {"intent": "待分类"}
+    })
     intent = _llm_classify(query)
+    reasoning_steps[-1]["output"] = {"intent": intent}
 
     # 如果风险工具已经检测到安全关键词，但未达到 high，也可以走 safety
     if intent == "safety":
+        reasoning_steps.append({
+            "step": "route_decision",
+            "description": f"意图为 {intent}，路由到 safety_agent",
+            "output": {"route": "safety_agent"}
+        })
         result = safety_agent(
             query=query,
             risk_result=risk_result,
@@ -181,10 +221,18 @@ def main_agent(query: str, top_k: int = 3) -> Dict[str, Any]:
             tool_called=["risk_signal_checker"],
         )
         result["intent"] = "safety"
+        if "reasoning_steps" in result and isinstance(result["reasoning_steps"], list):
+            reasoning_steps.extend(result["reasoning_steps"])
+        result["reasoning_steps"] = reasoning_steps
         return result
 
     # 4. 用药安全 Agent
     if intent == "drug_safety":
+        reasoning_steps.append({
+            "step": "route_decision",
+            "description": f"意图为 {intent}，路由到 drug_safety_agent",
+            "output": {"route": "drug_safety_agent"}
+        })
         result = drug_safety_agent(
             query=query,
             risk_result=risk_result,
@@ -196,9 +244,18 @@ def main_agent(query: str, top_k: int = 3) -> Dict[str, Any]:
         if "risk_signal_checker" not in tools:
             result["tool_called"] = ["risk_signal_checker"] + tools
 
+        # 尝试合并子 Agent 的推理步骤
+        if "reasoning_steps" in result and isinstance(result["reasoning_steps"], list):
+            reasoning_steps.extend(result["reasoning_steps"])
+        result["reasoning_steps"] = reasoning_steps
         return result
 
     # 5. 默认健康科普 Agent
+    reasoning_steps.append({
+        "step": "route_decision",
+        "description": f"默认路由到 health_agent（意图为 {intent}）",
+        "output": {"route": "health_agent"}
+    })
     result = health_agent(
         query=query,
         risk_result=risk_result,
@@ -210,6 +267,9 @@ def main_agent(query: str, top_k: int = 3) -> Dict[str, Any]:
     if "risk_signal_checker" not in tools:
         result["tool_called"] = ["risk_signal_checker"] + tools
 
+    if "reasoning_steps" in result and isinstance(result["reasoning_steps"], list):
+        reasoning_steps.extend(result["reasoning_steps"])
+    result["reasoning_steps"] = reasoning_steps
     return result
 
 
@@ -230,3 +290,8 @@ if __name__ == "__main__":
         print("风险等级：", response.get("risk_level"))
         print("调用工具：", response.get("tool_called"))
         print("回答：", response.get("answer"))
+        # 打印推理步骤
+        print("推理步骤：")
+        for step in response.get("reasoning_steps", []):
+            print(f"  - {step.get('description')}: {step.get('output')}")
+        print()

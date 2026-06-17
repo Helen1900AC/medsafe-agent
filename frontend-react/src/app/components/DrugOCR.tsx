@@ -1,5 +1,6 @@
 import { useState, useRef, useCallback, useEffect } from "react";
 import { Upload, FileText, Loader2, AlertTriangle, CheckCircle, Info, Users, Activity, Pill, Camera, X, Circle } from "lucide-react";
+import { API_ENDPOINTS } from '../../config';
 
 interface ParsedSection {
   title: string;
@@ -267,7 +268,7 @@ const processFile = useCallback(async (file: File) => {
     formData.append('file', file);
     formData.append('query', '请帮我解读这份药品说明书');
 
-    const response = await fetch('http://localhost:8000/api/instruction/upload', {
+    const response = await fetch(API_ENDPOINTS.instructionUpload, {
       method: 'POST',
       body: formData,
     });

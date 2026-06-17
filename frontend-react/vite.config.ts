@@ -33,4 +33,16 @@ export default defineConfig({
 
   // File types to support raw imports. Never add .css, .tsx, or .ts files to this.
   assetsInclude: ['**/*.svg', '**/*.csv'],
+
+  server: {
+    proxy: {
+      '/api': {
+        target: 'http://localhost:8000',   // 后端地址
+        changeOrigin: true,
+        // 如果后端没有 '/api' 前缀，可以重写路径
+        // rewrite: (path) => path.replace(/^\/api/, '')
+      }
+    }
+  }
 })
+

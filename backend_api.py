@@ -16,6 +16,7 @@ from agents.instruction_agent import instruction_agent
 # 导入 schemas
 from schemas.tool_schemas import (
     SourceItem,
+    ToolCallItem, 
     RagToolOutput,
     RiskCheckOutput,
     InstructionParseOutput,
@@ -67,11 +68,41 @@ def agent_result_to_rag_output(result: Dict[str, Any], query: str) -> RagToolOut
             ))
         elif hasattr(s, "title"):
             sources.append(s)
+
+    # --- 新增：转换 tool_called 为 tool_calls ---
+    tool_calls = []
+    for idx, tool_name in enumerate(result.get("tool_called", [])):
+        tool_calls.append(ToolCallItem(
+            id=f"tc-{idx}",
+            tool=tool_name,
+            input="",   # 可根据需要填充，如 query
+            output="执行完成",
+            duration=0,
+            status="success"
+        ))
+    # 如果子 Agent 返回了更详细的 tool_calls（含 input/output/duration），优先使用
+    if "tool_calls" in result and isinstance(result["tool_calls"], list) and result["tool_calls"]:
+        tool_calls = []
+        for i, tc in enumerate(result["tool_calls"]):
+            tool_calls.append(ToolCallItem(
+                id=tc.get("id", f"tc-{i}"),
+                tool=tc.get("tool", "unknown"),
+                input=tc.get("input", ""),
+                output=tc.get("output", ""),
+                duration=tc.get("duration", 0),
+                status=tc.get("status", "success")
+            ))
+
+    # --- 新增：获取推理步骤 ---
+    reasoning_steps = result.get("reasoning_steps", [])
+
     return RagToolOutput(
         success=result.get("success", True),
         query=query,
         answer=result.get("answer", "抱歉，未能生成有效回答。"),
         sources=sources,
+        tool_calls=tool_calls,                # 新增字段
+        reasoning_steps=reasoning_steps,      # 新增字段
         error_message=result.get("error_message"),
     )
 
