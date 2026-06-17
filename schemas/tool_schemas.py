@@ -47,6 +47,8 @@ class RiskCheckOutput(BaseModel):
     risk_level: Literal["low", "medium", "high"]
     risk_reason: str
     suggestion: str
+    matched_keywords: List[str] = Field(default_factory=list)
+    classification_source: Optional[str] = None
     error_message: Optional[str] = None
 
 

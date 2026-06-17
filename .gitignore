@@ -1,19 +1,43 @@
 # Python
 __pycache__/
 *.pyc
-.env
-chroma_db/
-uploads/
-hf_cache/
-modelscope_cache/
-models/
+*.pyo
+*.pyd
 .ipynb_checkpoints/
 
-# React front-end (如果 frontend-react 存在)
-frontend-react/node_modules/
-frontend-react/dist/
-frontend-react/.env.local
+# Environment
+.env
+.venv/
+venv/
+env/
 
-# IDE
-.vscode/
-.idea/
+# Node / frontend
+node_modules/
+frontend-react/node_modules/
+frontend/node_modules/
+dist/
+build/
+
+# Model and cache files
+models/
+hf_cache/
+modelscope_cache*/
+*.bin
+*.safetensors
+*.pt
+*.pth
+*.onnx
+
+# Vector database
+rag/chroma_db/
+chroma_db/
+
+# Uploads and temporary files
+uploads/
+*.zip
+*.tar
+*.tar.gz
+*.rar
+
+# System
+.DS_Store

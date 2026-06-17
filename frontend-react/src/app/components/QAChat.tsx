@@ -2,8 +2,7 @@ import { useState, useRef, useEffect } from "react";
 import { Send, Bot, User, Loader2, Info } from "lucide-react";
 import { SafetyAlert } from "./SafetyAlert";
 import { ToolCallLog, ToolCall, RetrievalSource } from "./ToolCallLog";
-import { API_ENDPOINTS } from '../../config';
-import ReactMarkdown from 'react-markdown';
+import { API_ENDPOINTS } from '../../config'; 
 
 interface Message {
   id: string;
@@ -39,6 +38,7 @@ const MOCK_RESPONSES: Record<string, { content: string; toolCalls: ToolCall[]; s
 
 function getMockResponse(query: string): { content: string; toolCalls: ToolCall[]; sources: RetrievalSource[]; safetyTrigger?: string } {
   const lowerQuery = query.toLowerCase();
+
   const safetyTrigger = HIGH_RISK_KEYWORDS.find(kw => query.includes(kw));
 
   if (query.includes("高血压") && query.includes("用药")) {
@@ -190,9 +190,12 @@ export function QAChat() {
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages]);
 
+  // ========== QAChat.tsx 中替换 sendMessage 函数 ==========
+
   const sendMessage = async (text: string) => {
     if (!text.trim() || loading) return;
 
+    // 1. 添加用户消息
     const userMsg: Message = {
       id: `u-${Date.now()}`,
       role: "user",
@@ -204,10 +207,14 @@ export function QAChat() {
     setLoading(true);
 
     try {
+      // 2. 调用后端 API
       const response = await fetch(API_ENDPOINTS.chat, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ query: text, top_k: 3 }),
+        body: JSON.stringify({ 
+          query: text,
+          top_k: 3 
+        }),
       });
 
       if (!response.ok) {
@@ -216,6 +223,7 @@ export function QAChat() {
 
       const data = await response.json();
 
+      // 3. 构造 Assistant 消息
       const assistantMsg: Message = {
         id: `a-${Date.now()}`,
         role: "assistant",
@@ -244,6 +252,7 @@ export function QAChat() {
       setActiveMessage(assistantMsg);
 
     } catch (error) {
+      // 4. 错误处理
       const errorMsg: Message = {
         id: `a-${Date.now()}`,
         role: "assistant",
@@ -259,7 +268,7 @@ export function QAChat() {
       setLoading(false);
     }
   };
-
+  
   const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (e.key === "Enter" && !e.shiftKey) {
       e.preventDefault();
@@ -268,6 +277,113 @@ export function QAChat() {
   };
 
   const activeAlerts = messages.filter(m => m.role === "assistant" && m.safetyTrigger && !dismissedAlerts.has(m.id));
+    
+const renderContent = (content: string) => {
+  // 1. 先按行分割
+  const lines = content.split("\n");
+  const elements: React.ReactNode[] = [];
+  let tableRows: React.ReactNode[] = [];
+  let inList = false;
+
+  const flushTable = () => {
+    if (tableRows.length > 0) {
+      elements.push(
+        <div key={`table-${elements.length}`} style={{ overflowX: "auto", marginTop: "0.4rem" }}>
+          <table style={{ borderCollapse: "collapse", width: "100%", borderRadius: "0.375rem", overflow: "hidden", border: "1px solid #d0ebf2" }}>
+            <tbody>{tableRows}</tbody>
+          </table>
+        </div>
+      );
+      tableRows = [];
+    }
+  };
+
+  // 辅助：将行内 Markdown 转为 React 节点
+  const parseInline = (text: string): React.ReactNode => {
+    // 处理加粗 **bold**
+    const parts = text.split(/(\*\*[^*]+\*\*)/g);
+    return parts.map((part, i) => {
+      if (part.startsWith("**") && part.endsWith("**")) {
+        return <strong key={i} style={{ fontWeight: 600 }}>{part.slice(2, -2)}</strong>;
+      }
+      return part;
+    });
+  };
+
+  lines.forEach((line, i) => {
+    const isTableLine = line.startsWith("|") && line.includes("|");
+    if (!isTableLine) flushTable();
+
+    // 跳过空行（保留间距）
+    if (line.trim() === "") {
+      elements.push(<div key={i} style={{ height: "0.3rem" }} />);
+      return;
+    }
+
+    // 标题
+    if (line.startsWith("## ")) {
+      elements.push(
+        <h3 key={i} style={{ fontFamily: "'DM Sans', sans-serif", fontWeight: 600, fontSize: "1rem", marginTop: "0.75rem", marginBottom: "0.25rem", color: "#0c6e8a" }}>
+          {parseInline(line.slice(3))}
+        </h3>
+      );
+    } else if (line.startsWith("### ")) {
+      elements.push(
+        <h4 key={i} style={{ fontFamily: "'DM Sans', sans-serif", fontWeight: 600, fontSize: "0.875rem", marginTop: "0.5rem", marginBottom: "0.15rem", color: "#1a2332" }}>
+          {parseInline(line.slice(4))}
+        </h4>
+      );
+    } else if (line.startsWith("**") && line.endsWith("**")) {
+      // 整行加粗（可能仍存在）
+      elements.push(
+        <p key={i} style={{ fontFamily: "'DM Sans', sans-serif", fontWeight: 600, fontSize: "0.85rem", marginTop: "0.4rem", color: "#1a2332" }}>
+          {line.slice(2, -2)}
+        </p>
+      );
+    } else if (line.startsWith("- ")) {
+      // 无序列表项
+      elements.push(
+        <li key={i} style={{ fontFamily: "'Inter', sans-serif", fontSize: "0.85rem", lineHeight: 1.6, color: "#2c3e50", marginLeft: "1rem", marginTop: "0.1rem" }}>
+          {parseInline(line.slice(2))}
+        </li>
+      );
+      inList = true;
+    } else if (line.startsWith("> ")) {
+      // 引用块
+      elements.push(
+        <div key={i} style={{ borderLeft: "3px solid #0c6e8a", marginTop: "0.5rem", background: "#e8f4f8", borderRadius: "0 0.25rem 0.25rem 0", padding: "0.5rem 0.75rem", fontSize: "0.82rem", color: "#0c6e8a", fontFamily: "'Inter', sans-serif" }}>
+          {parseInline(line.slice(2))}
+        </div>
+      );
+    } else if (isTableLine) {
+      const isSep = line.match(/^\|[\s\-|]+\|$/);
+      if (!isSep) {
+        const cells = line.split("|").filter(c => c.trim()).map(c => c.trim());
+        const isHeader = lines[i + 1]?.match(/^\|[\s\-|]+\|$/);
+        tableRows.push(
+          <tr key={i} style={{ borderTop: isHeader ? undefined : "1px solid #d0ebf2" }}>
+            {cells.map((cell, j) => {
+              const contentNode = parseInline(cell);
+              return isHeader
+                ? <th key={j} style={{ padding: "0.35rem 0.65rem", fontFamily: "'DM Sans', sans-serif", fontWeight: 600, fontSize: "0.78rem", textAlign: "left", background: "#e8f4f8", color: "#0c6e8a" }}>{contentNode}</th>
+                : <td key={j} style={{ padding: "0.35rem 0.65rem", fontFamily: "'Inter', sans-serif", fontSize: "0.8rem", color: "#2c3e50" }}>{contentNode}</td>;
+            })}
+          </tr>
+        );
+      }
+    } else {
+      // 普通段落
+      elements.push(
+        <p key={i} style={{ fontFamily: "'Inter', sans-serif", fontSize: "0.85rem", lineHeight: 1.65, color: "#2c3e50", marginTop: "0.15rem" }}>
+          {parseInline(line)}
+        </p>
+      );
+    }
+  });
+
+  flushTable();
+  return elements;
+};
 
   return (
     <div className="flex h-full gap-4">
@@ -328,38 +444,7 @@ export function QAChat() {
                             知识库未匹配
                           </div>
                         )}
-                        <div className="markdown-content">
-                          <ReactMarkdown
-                            components={{
-                              h1: ({ children }) => <h1 style={{ fontSize: "1.2rem", fontWeight: 600, margin: "0.75rem 0 0.25rem", color: "#0c6e8a" }}>{children}</h1>,
-                              h2: ({ children }) => <h2 style={{ fontSize: "1.1rem", fontWeight: 600, margin: "0.75rem 0 0.25rem", color: "#0c6e8a" }}>{children}</h2>,
-                              h3: ({ children }) => <h3 style={{ fontSize: "1rem", fontWeight: 600, margin: "0.5rem 0 0.15rem", color: "#1a2332" }}>{children}</h3>,
-                              h4: ({ children }) => <h4 style={{ fontSize: "0.9rem", fontWeight: 600, margin: "0.4rem 0 0.1rem", color: "#1a2332" }}>{children}</h4>,
-                              p: ({ children }) => <p style={{ margin: "0.2rem 0", lineHeight: 1.65 }}>{children}</p>,
-                              strong: ({ children }) => <strong style={{ fontWeight: 600, color: "#0c6e8a" }}>{children}</strong>,
-                              ul: ({ children }) => <ul style={{ margin: "0.2rem 0", paddingLeft: "1.2rem" }}>{children}</ul>,
-                              li: ({ children }) => <li style={{ margin: "0.1rem 0" }}>{children}</li>,
-                              blockquote: ({ children }) => (
-                                <blockquote style={{ borderLeft: "3px solid #0c6e8a", margin: "0.5rem 0", padding: "0.5rem 0.75rem", background: "#e8f4f8", borderRadius: "0 0.25rem 0.25rem 0", color: "#0c6e8a" }}>
-                                  {children}
-                                </blockquote>
-                              ),
-                              table: ({ children }) => (
-                                <div style={{ overflowX: "auto", marginTop: "0.4rem" }}>
-                                  <table style={{ borderCollapse: "collapse", width: "100%", borderRadius: "0.375rem", overflow: "hidden", border: "1px solid #d0ebf2" }}>
-                                    {children}
-                                  </table>
-                                </div>
-                              ),
-                              th: ({ children }) => <th style={{ padding: "0.35rem 0.65rem", fontFamily: "'DM Sans', sans-serif", fontWeight: 600, fontSize: "0.78rem", textAlign: "left", background: "#e8f4f8", color: "#0c6e8a" }}>{children}</th>,
-                              td: ({ children }) => <td style={{ padding: "0.35rem 0.65rem", fontFamily: "'Inter', sans-serif", fontSize: "0.8rem", color: "#2c3e50", borderTop: "1px solid #d0ebf2" }}>{children}</td>,
-                              // 处理换行
-                              br: () => <br />,
-                            }}
-                          >
-                            {msg.content}
-                          </ReactMarkdown>
-                        </div>
+                        <div>{renderContent(msg.content)}</div>
                         {msg.toolCalls && msg.toolCalls.length > 0 && (
                           <div className="mt-2 flex items-center gap-1.5 text-[#5a7289]" style={{ fontSize: "0.72rem" }}>
                             <span className="inline-flex gap-1">

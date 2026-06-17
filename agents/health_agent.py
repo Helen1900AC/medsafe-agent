@@ -28,10 +28,13 @@ def _extract_reliable_sources(tool_result: Dict[str, Any]) -> List[Dict[str, Any
 
     for item in evidence:
         if item.get("reliable", True):
+            source = item.get("source", "")
             reliable_sources.append({
-                "source": item.get("source", ""),
+                "title": source,
+                "source": source,
                 "content": item.get("content", ""),
                 "distance": item.get("distance", None),
+                "score": item.get("distance", None),
                 "reliable": item.get("reliable", True),
             })
 

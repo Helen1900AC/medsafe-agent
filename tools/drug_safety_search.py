@@ -6,9 +6,6 @@ PROJECT_ROOT = Path(__file__).resolve().parents[1]
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from rag.retriever import retriever
-
-
 def drug_safety_search(
     query: str,
     top_k: int = 3,
@@ -40,6 +37,8 @@ def drug_safety_search(
             "results": [],
         }
 
+    from rag.retriever import retriever
+
     result = retriever.search_drug_safety(
         query=query.strip(),
         top_k=top_k,
@@ -58,6 +57,14 @@ def drug_safety_search(
             "reliable": item.get("reliable"),
         })
 
+    reliable_hits = [item for item in hits if item.get("reliable")]
+    evidence = reliable_hits or hits
+    answer_basis = "\n\n".join(
+        f"[{item.get('source') or 'unknown'}] {item.get('content') or ''}"
+        for item in evidence
+        if item.get("content")
+    )
+
     return {
         "query": result.get("query", query),
         "tool": "drug_safety_search",
@@ -67,7 +74,20 @@ def drug_safety_search(
         "has_reliable_evidence": result.get("has_reliable_evidence"),
         "success": True,
         "results": hits,
+        "evidence": hits,
+        "answer_basis": answer_basis,
     }
+
+
+def run(query: str, top_k: int = 3, distance_threshold: float = 0.90) -> Dict:
+    """
+    Agent-facing entry point.
+    """
+    return drug_safety_search(
+        query=query,
+        top_k=top_k,
+        distance_threshold=distance_threshold,
+    )
 
 
 if __name__ == "__main__":
