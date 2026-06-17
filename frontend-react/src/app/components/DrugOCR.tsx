@@ -2,6 +2,7 @@ import { useState, useRef, useCallback, useEffect } from "react";
 import { Upload, FileText, Loader2, AlertTriangle, CheckCircle, Info, Users, Activity, Pill, Camera, X, Circle } from "lucide-react";
 import { API_ENDPOINTS } from '../../config';
 
+// ===== 类型定义 =====
 interface ParsedSection {
   title: string;
   icon: React.ReactNode;
@@ -18,6 +19,14 @@ interface OCRResult {
   warnings: string[];
 }
 
+interface StoredResult {
+  rawText: string;
+  drugName: string;
+  sections: Array<{ title: string; content: string[] }>;
+  warnings: string[];
+}
+
+// ===== 完整的 Mock 数据（阿莫西林胶囊） =====
 const MOCK_OCR_RESULT: OCRResult = {
   rawText: `阿莫西林胶囊
 【药品名称】通用名：阿莫西林胶囊 英文名：Amoxicillin Capsules 汉语拼音：Amoxilin Jiaonang
@@ -86,7 +95,7 @@ const MOCK_OCR_RESULT: OCRResult = {
     },
   ],
   warnings: [
-    "🚫 青霉素过敏或皮肤试验阳性者 禁用",
+    "🚫 青霉素过敏或皮肤试验阳性者 **禁用**",
     "用药前必须询问详细过敏史",
     "与庆大霉素不可混合静脉点滴",
     "肾功能严重损害者需调整剂量",
@@ -100,140 +109,110 @@ const SAMPLE_TEXTS = [
   "二甲双胍片（降糖药）",
 ];
 
+// ===== 工具函数：清理 Markdown 标记（仅用于结构化内容，不用于 rawText） =====
+function cleanMarkdown(raw: string): string {
+  return raw
+    .replace(/^#{1,6}\s*/gm, '')
+    .replace(/\*\*/g, '')
+    .replace(/\*/g, '')
+    .replace(/^[-*]{3,}\s*$/gm, '')
+    .replace(/^-\s+/gm, '')
+    .replace(/^✓\s+/gm, '')
+    .replace(/：\s*/g, '：')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
+// ===== CameraModal 组件 =====
 function CameraModal({ onCapture, onClose }: { onCapture: (dataUrl: string) => void; onClose: () => void }) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const streamRef = useRef<MediaStream | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [captured, setCaptured] = useState<string | null>(null);
-  const [facingMode, setFacingMode] = useState<"environment" | "user">("environment");
-
-  const startCamera = useCallback(async (mode: "environment" | "user") => {
-    if (streamRef.current) {
-      streamRef.current.getTracks().forEach(t => t.stop());
-    }
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: mode }, audio: false });
-      streamRef.current = stream;
-      if (videoRef.current) {
-        videoRef.current.srcObject = stream;
-        videoRef.current.play();
-      }
-      setError(null);
-    } catch {
-      setError("无法访问摄像头，请检查浏览器权限设置。");
-    }
-  }, []);
+  const [stream, setStream] = useState<MediaStream | null>(null);
 
   useEffect(() => {
-    startCamera(facingMode);
-    return () => { streamRef.current?.getTracks().forEach(t => t.stop()); };
-  }, [facingMode, startCamera]);
+    const startCamera = async () => {
+      try {
+        const mediaStream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: 'environment', width: { ideal: 1280 }, height: { ideal: 720 } }
+        });
+        setStream(mediaStream);
+        if (videoRef.current) {
+          videoRef.current.srcObject = mediaStream;
+          await videoRef.current.play();
+        }
+      } catch (err) {
+        setError('无法访问摄像头，请检查权限或使用其他方式上传。');
+        console.error(err);
+      }
+    };
+    startCamera();
 
-  const shoot = () => {
+    return () => {
+      if (stream) {
+        stream.getTracks().forEach(track => track.stop());
+      }
+    };
+  }, []);
+
+  const handleCapture = () => {
+    if (!videoRef.current || !canvasRef.current) return;
     const video = videoRef.current;
     const canvas = canvasRef.current;
-    if (!video || !canvas) return;
-    canvas.width = video.videoWidth;
-    canvas.height = video.videoHeight;
-    canvas.getContext("2d")!.drawImage(video, 0, 0);
-    setCaptured(canvas.toDataURL("image/jpeg", 0.9));
-    streamRef.current?.getTracks().forEach(t => t.stop());
-  };
-
-  const retake = () => {
-    setCaptured(null);
-    startCamera(facingMode);
+    canvas.width = video.videoWidth || 1280;
+    canvas.height = video.videoHeight || 720;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+    const dataUrl = canvas.toDataURL('image/jpeg', 0.95);
+    onCapture(dataUrl);
+    if (stream) {
+      stream.getTracks().forEach(track => track.stop());
+      setStream(null);
+    }
+    onClose();
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center" style={{ background: "rgba(0,0,0,0.75)" }}>
-      <div className="relative bg-card rounded-2xl overflow-hidden shadow-2xl flex flex-col" style={{ width: "min(480px, 95vw)", maxHeight: "90vh" }}>
-        {/* Header */}
-        <div className="flex items-center justify-between px-4 py-3 border-b border-border">
-          <div className="flex items-center gap-2">
-            <Camera className="h-4 w-4 text-[#0c6e8a]" />
-            <span style={{ fontFamily: "'DM Sans', sans-serif", fontWeight: 600, fontSize: "0.9rem", color: "#1a2332" }}>拍照识别说明书</span>
-          </div>
-          <button onClick={onClose} className="text-muted-foreground hover:text-foreground transition-colors">
-            <X className="h-5 w-5" />
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-sm p-4">
+      <div className="relative bg-white rounded-2xl shadow-2xl max-w-3xl w-full overflow-hidden">
+        <div className="flex items-center justify-between px-5 py-3 border-b border-gray-100">
+          <h3 className="text-lg font-medium text-gray-800">📷 拍照识别说明书</h3>
+          <button onClick={onClose} className="p-1 rounded-full hover:bg-gray-100 transition-colors">
+            <X className="h-5 w-5 text-gray-500" />
           </button>
         </div>
-
-        {/* Camera / Preview */}
-        <div className="relative bg-black flex items-center justify-center" style={{ aspectRatio: "4/3" }}>
+        <div className="p-4">
           {error ? (
-            <div className="text-center px-6 py-10">
-              <Camera className="h-10 w-10 text-white/30 mx-auto mb-3" />
-              <p style={{ fontFamily: "'Inter', sans-serif", fontSize: "0.85rem", color: "rgba(255,255,255,0.7)", lineHeight: 1.6 }}>{error}</p>
-            </div>
-          ) : captured ? (
-            <img src={captured} alt="拍摄预览" className="w-full h-full object-contain" />
+            <div className="text-red-600 text-center py-8">{error}</div>
           ) : (
-            <video ref={videoRef} className="w-full h-full object-cover" playsInline muted />
-          )}
-
-          {/* Viewfinder corners */}
-          {!captured && !error && (
-            <div className="absolute inset-0 pointer-events-none">
-              <div className="absolute top-4 left-4 w-8 h-8 border-t-2 border-l-2 border-white/60 rounded-tl" />
-              <div className="absolute top-4 right-4 w-8 h-8 border-t-2 border-r-2 border-white/60 rounded-tr" />
-              <div className="absolute bottom-4 left-4 w-8 h-8 border-b-2 border-l-2 border-white/60 rounded-bl" />
-              <div className="absolute bottom-4 right-4 w-8 h-8 border-b-2 border-r-2 border-white/60 rounded-br" />
-              <p className="absolute bottom-3 left-0 right-0 text-center text-white/50" style={{ fontSize: "0.72rem", fontFamily: "'Inter', sans-serif" }}>
-                将说明书置于框内，保持平整清晰
-              </p>
+            <div className="relative bg-black rounded-xl overflow-hidden">
+              <video ref={videoRef} className="w-full h-auto max-h-[70vh] object-contain" muted playsInline />
+              <canvas ref={canvasRef} className="hidden" />
             </div>
           )}
-          <canvas ref={canvasRef} className="hidden" />
+          <div className="flex gap-3 mt-4 justify-end">
+            <button
+              onClick={onClose}
+              className="px-4 py-2 rounded-lg border border-gray-300 text-gray-700 hover:bg-gray-50 transition-colors"
+            >
+              取消
+            </button>
+            <button
+              onClick={handleCapture}
+              disabled={!!error}
+              className="px-6 py-2 rounded-lg bg-[#0c6e8a] text-white font-medium hover:bg-[#095e77] transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+            >
+              拍照识别
+            </button>
+          </div>
         </div>
-
-        {/* Controls */}
-        <div className="px-4 py-4 flex items-center justify-center gap-4">
-          {captured ? (
-            <>
-              <button onClick={retake} className="flex items-center gap-2 rounded-lg border border-border bg-background px-4 py-2 hover:bg-muted transition-colors" style={{ fontFamily: "'DM Sans', sans-serif", fontWeight: 500, fontSize: "0.85rem", color: "#5a7289" }}>
-                重新拍摄
-              </button>
-              <button
-                onClick={() => { onCapture(captured); onClose(); }}
-                className="flex items-center gap-2 rounded-lg px-5 py-2 text-white transition-colors"
-                style={{ background: "#0c6e8a", fontFamily: "'DM Sans', sans-serif", fontWeight: 600, fontSize: "0.85rem" }}
-              >
-                <CheckCircle className="h-4 w-4" />
-                开始识别
-              </button>
-            </>
-          ) : (
-            <>
-              <button
-                onClick={() => setFacingMode(m => m === "environment" ? "user" : "environment")}
-                className="w-10 h-10 rounded-full border border-border bg-background flex items-center justify-center text-muted-foreground hover:text-foreground transition-colors"
-                title="翻转摄像头"
-              >
-                <Camera className="h-4 w-4" />
-              </button>
-              <button
-                onClick={shoot}
-                disabled={!!error}
-                className="w-14 h-14 rounded-full flex items-center justify-center disabled:opacity-40 transition-all active:scale-95"
-                style={{ background: "#0c6e8a", boxShadow: "0 0 0 4px rgba(12,110,138,0.2)" }}
-              >
-                <Circle className="h-7 w-7 text-white fill-white" />
-              </button>
-              <div className="w-10 h-10" />
-            </>
-          )}
-        </div>
-
-        <p className="pb-3 text-center text-muted-foreground" style={{ fontFamily: "'Inter', sans-serif", fontSize: "0.72rem" }}>
-          支持识别中文药品说明书，建议光线充足环境下拍摄
-        </p>
       </div>
     </div>
   );
 }
 
+// ===== HighlightText 组件（保留，但左侧不再使用，右侧搜索高亮可能用到，暂时保留） =====
 function HighlightText({ text, keywords }: { text: string; keywords: string[] }) {
   if (!keywords.length) return <>{text}</>;
   const regex = new RegExp(`(${keywords.map(k => k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join("|")})`, "g");
@@ -249,82 +228,8 @@ function HighlightText({ text, keywords }: { text: string; keywords: string[] })
   );
 }
 
-export function DrugOCR() {
-  const [isDragging, setIsDragging] = useState(false);
-  const [isProcessing, setIsProcessing] = useState(false);
-  const [result, setResult] = useState<OCRResult | null>(null);
-  const [searchTerm, setSearchTerm] = useState("");
-  const [showCamera, setShowCamera] = useState(false);
-  const fileInputRef = useRef<HTMLInputElement>(null);
-
-  // ========== DrugOCR.tsx 中替换 processFile ==========
-
-const processFile = useCallback(async (file: File) => {
-  setIsProcessing(true);
-  setResult(null);
-
-  try {
-    const formData = new FormData();
-    formData.append('file', file);
-    formData.append('query', '请帮我解读这份药品说明书');
-
-    const response = await fetch(API_ENDPOINTS.instructionUpload, {
-      method: 'POST',
-      body: formData,
-    });
-
-    if (!response.ok) {
-      throw new Error(`HTTP ${response.status}: ${response.statusText}`);
-    }
-
-    const data = await response.json();
-
-    if (data.success) {
-      // 将后端返回的文本解析成前端需要的 OCRResult 结构
-      const parsed = parseBackendResponse(data.text, file.name);
-      setResult(parsed);
-    } else {
-      throw new Error(data.error_message || '解析失败');
-    }
-  } catch (error) {
-    // 出错时用 Mock 数据兜底（方便演示）
-    console.warn('后端调用失败，使用 Mock 数据:', error);
-    await new Promise(r => setTimeout(r, 1500));
-    setResult(MOCK_OCR_RESULT);
-  } finally {
-    setIsProcessing(false);
-  }
-}, []);
-
-// ========== 新增：解析后端返回的文本 ==========
-
-function parseBackendResponse(text: string, fileName: string): OCRResult {
-  // 这里是一个简单的解析器，将后端返回的文本按【】分割成栏目
-  // 你可以根据后端实际返回格式进行调整
-  const sections: ParsedSection[] = [];
-  const warnings: string[] = [];
-  let drugName = fileName.replace(/\.[^.]+$/, '');
-
-  // 尝试提取药品名称
-  const nameMatch = text.match(/【药品名称】\s*([^\n]+)/);
-  if (nameMatch) drugName = nameMatch[1].trim();
-
-  // 提取各栏目
-  const sectionMap: Record<string, string[]> = {};
-  const sectionTitles = ['适应症', '用法用量', '不良反应', '禁忌', '注意事项', '特殊人群', '相互作用', '贮藏'];
-  
-  sectionTitles.forEach(title => {
-    const regex = new RegExp(`【${title}】\\s*([^【]+)`);
-    const match = text.match(regex);
-    if (match) {
-      const content = match[1].trim();
-      // 按换行或句号分割成列表
-      const items = content.split(/[。\n]/).filter(s => s.trim().length > 0);
-      sectionMap[title] = items;
-    }
-  });
-
-  // 构建 sections
+// ===== 创建 ParsedSection（完整映射） =====
+function createSection(title: string, content: string[]): ParsedSection {
   const iconMap: Record<string, React.ReactNode> = {
     '适应症': <Activity className="h-4 w-4" />,
     '用法用量': <Pill className="h-4 w-4" />,
@@ -332,10 +237,10 @@ function parseBackendResponse(text: string, fileName: string): OCRResult {
     '禁忌': <AlertTriangle className="h-4 w-4" />,
     '注意事项': <Info className="h-4 w-4" />,
     '特殊人群': <Users className="h-4 w-4" />,
+    '特殊人群用药': <Users className="h-4 w-4" />,
     '相互作用': <Activity className="h-4 w-4" />,
     '贮藏': <FileText className="h-4 w-4" />,
   };
-
   const colorMap: Record<string, string> = {
     '适应症': 'text-blue-700',
     '用法用量': 'text-teal-700',
@@ -343,10 +248,10 @@ function parseBackendResponse(text: string, fileName: string): OCRResult {
     '禁忌': 'text-red-700',
     '注意事项': 'text-amber-700',
     '特殊人群': 'text-purple-700',
+    '特殊人群用药': 'text-purple-700',
     '相互作用': 'text-pink-700',
     '贮藏': 'text-gray-700',
   };
-
   const bgMap: Record<string, string> = {
     '适应症': 'bg-blue-50',
     '用法用量': 'bg-teal-50',
@@ -354,10 +259,10 @@ function parseBackendResponse(text: string, fileName: string): OCRResult {
     '禁忌': 'bg-red-50',
     '注意事项': 'bg-amber-50',
     '特殊人群': 'bg-purple-50',
+    '特殊人群用药': 'bg-purple-50',
     '相互作用': 'bg-pink-50',
     '贮藏': 'bg-gray-50',
   };
-
   const borderMap: Record<string, string> = {
     '适应症': 'border-blue-200',
     '用法用量': 'border-teal-200',
@@ -365,34 +270,172 @@ function parseBackendResponse(text: string, fileName: string): OCRResult {
     '禁忌': 'border-red-200',
     '注意事项': 'border-amber-200',
     '特殊人群': 'border-purple-200',
+    '特殊人群用药': 'border-purple-200',
     '相互作用': 'border-pink-200',
     '贮藏': 'border-gray-200',
   };
+  return {
+    title,
+    icon: iconMap[title] || <FileText className="h-4 w-4" />,
+    content,
+    color: colorMap[title] || 'text-gray-700',
+    bgColor: bgMap[title] || 'bg-gray-50',
+    borderColor: borderMap[title] || 'border-gray-200',
+  };
+}
 
-  sectionTitles.forEach(title => {
-    if (sectionMap[title] && sectionMap[title].length > 0) {
+// ===== 后备解析：使用【】正则 =====
+function parseWithBrackets(text: string): ParsedSection[] {
+  const sections: ParsedSection[] = [];
+  const titles = ['适应症', '用法用量', '不良反应', '禁忌', '注意事项', '特殊人群', '特殊人群用药', '相互作用', '贮藏'];
+  for (const title of titles) {
+    const regex = new RegExp(`【${title}】\\s*([^【]+)`);
+    const match = text.match(regex);
+    if (match) {
+      const content = match[1].trim();
+      const items = content.split(/[。\n]/).filter(s => s.trim().length > 0);
+      if (items.length > 0) {
+        sections.push(createSection(title, items));
+      }
+    }
+  }
+  return sections;
+}
+
+// ===== 主解析函数 =====
+function parseBackendResponse(text: string, fileName: string): OCRResult {
+  // ---- 1. 提取药品名称 ----
+  let drugName = '';
+  const nameLineMatch = text.match(/【药品名称】\s*([^\n]+)/);
+  if (nameLineMatch) {
+    let raw = nameLineMatch[1].trim();
+    const genericMatch = raw.match(/通用名[：:]\s*([^\s]+)/);
+    if (genericMatch) {
+      drugName = genericMatch[1].trim();
+    } else {
+      drugName = raw.split(/英文名|汉语拼音/)[0].trim();
+    }
+  }
+  if (!drugName) {
+    const firstLine = text.split('\n')[0]?.trim();
+    if (firstLine) drugName = firstLine;
+  }
+  if (drugName && !/(胶囊|片|颗粒|口服液|注射剂|滴剂|糖浆|混悬液)/.test(drugName)) {
+    const dosageMatch = text.match(/(胶囊|片|颗粒|口服液|注射剂|滴剂|糖浆|混悬液)/);
+    if (dosageMatch) drugName += dosageMatch[0];
+  }
+  if (!drugName) drugName = fileName.replace(/\.[^.]+$/, '');
+
+  // ---- 2. 解析栏目 ----
+  const sectionDefs = [
+    { title: '适应症', keywords: ['适应症', '主治', '功能主治', '用于'] },
+    { title: '用法用量', keywords: ['用法用量', '用法', '用量', '服用方法'] },
+    { title: '不良反应', keywords: ['不良反应', '副作用', '药物反应'] },
+    { title: '禁忌', keywords: ['禁忌', '禁用', '禁止'] },
+    { title: '注意事项', keywords: ['注意事项', '注意'] },
+    { title: '特殊人群用药', keywords: ['孕妇', '哺乳期', '儿童', '老年', '特殊人群'] },
+    { title: '相互作用', keywords: ['相互作用', '配伍', '合用'] },
+    { title: '贮藏', keywords: ['贮藏', '储存', '保存'] },
+  ];
+
+  const sections: ParsedSection[] = [];
+  const warnings: string[] = [];
+
+  const lines = text.split('\n').map(l => l.trim()).filter(l => l.length > 0);
+  let currentSection: string | null = null;
+  let currentContent: string[] = [];
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    let matched = false;
+    for (const def of sectionDefs) {
+      if (def.keywords.some(kw => line.includes(kw) && line.length < 40)) {
+        if (currentSection && currentContent.length > 0) {
+          const existing = sections.find(s => s.title === currentSection);
+          if (existing) existing.content.push(...currentContent);
+          else sections.push(createSection(currentSection, currentContent));
+        }
+        currentSection = def.title;
+        currentContent = [];
+        matched = true;
+        let contentPart = cleanMarkdown(line);
+        if (currentSection === '特殊人群用药') {
+          const trimmed = contentPart.trim();
+          if (/^(一次|每|每日)/.test(trimmed)) contentPart = `- ${trimmed}`;
+          else if (/^(提示|特别提醒)/.test(trimmed)) contentPart = `> ${trimmed}`;
+          else if (/^必须避免/.test(trimmed)) contentPart = `**${trimmed}**`;
+        }
+        if (contentPart) currentContent.push(contentPart);
+        break;
+      }
+    }
+    if (matched) continue;
+
+    if (currentSection) {
+      const isNewSection = sectionDefs.some(def => def.keywords.some(kw => line.includes(kw) && line.length < 40));
+      if (isNewSection) {
+        if (currentContent.length > 0) {
+          const existing = sections.find(s => s.title === currentSection);
+          if (existing) existing.content.push(...currentContent);
+          else sections.push(createSection(currentSection, currentContent));
+        }
+        currentSection = null;
+        currentContent = [];
+        i--;
+        continue;
+      }
+      if (line.length > 0 && !line.match(/^[-*]{3,}$/)) {
+        let contentPart = cleanMarkdown(line);
+        if (currentSection === '特殊人群用药') {
+          const trimmed = contentPart.trim();
+          if (/^(一次|每|每日)/.test(trimmed)) contentPart = `- ${trimmed}`;
+          else if (/^(提示|特别提醒)/.test(trimmed)) contentPart = `> ${trimmed}`;
+          else if (/^必须避免/.test(trimmed)) contentPart = `**${trimmed}**`;
+        }
+        currentContent.push(contentPart);
+      }
+    }
+  }
+
+  if (currentSection && currentContent.length > 0) {
+    const existing = sections.find(s => s.title === currentSection);
+    if (existing) existing.content.push(...currentContent);
+    else sections.push(createSection(currentSection, currentContent));
+  }
+
+  if (sections.length === 0) {
+    const fallbackSections = parseWithBrackets(text);
+    if (fallbackSections.length > 0) {
+      fallbackSections.forEach(s => {
+        s.content = s.content.map(cleanMarkdown);
+        const existing = sections.find(sec => sec.title === s.title);
+        if (existing) existing.content.push(...s.content);
+        else sections.push(s);
+      });
+    } else {
       sections.push({
-        title,
-        icon: iconMap[title] || <FileText className="h-4 w-4" />,
-        content: sectionMap[title],
-        color: colorMap[title] || 'text-gray-700',
-        bgColor: bgMap[title] || 'bg-gray-50',
-        borderColor: borderMap[title] || 'border-gray-200',
+        title: '全文内容',
+        icon: <FileText className="h-4 w-4" />,
+        content: [cleanMarkdown(text.slice(0, 500)) + (text.length > 500 ? '…' : '')],
+        color: 'text-gray-700',
+        bgColor: 'bg-gray-50',
+        borderColor: 'border-gray-200',
+      });
+    }
+  }
+
+  const warningTitles = ['禁忌', '不良反应', '注意事项'];
+  sections.forEach(s => {
+    if (warningTitles.includes(s.title)) {
+      s.content.forEach(item => {
+        const cleaned = cleanMarkdown(item);
+        if (cleaned.includes('禁用') || cleaned.includes('禁忌') || cleaned.includes('过敏') || cleaned.includes('慎用')) {
+          warnings.push(`⚠️ ${cleaned}`);
+        }
       });
     }
   });
-
-  // 提取警告（从禁忌、不良反应、注意事项中提取）
-  if (sectionMap['禁忌']) {
-    sectionMap['禁忌'].forEach(item => warnings.push(`🚫 ${item}`));
-  }
-  if (sectionMap['不良反应'] && sectionMap['不良反应'].some(s => s.includes('过敏') || s.includes('皮疹'))) {
-    warnings.push('⚠️ 存在过敏反应风险，用药前需详细询问过敏史');
-  }
-
-  if (warnings.length === 0) {
-    warnings.push('✅ 未检测到明确禁忌，请按药品说明书或医嘱使用');
-  }
+  if (warnings.length === 0) warnings.push('✅ 未检测到明确禁忌，请按药品说明书或医嘱使用');
 
   return {
     rawText: text,
@@ -402,22 +445,205 @@ function parseBackendResponse(text: string, fileName: string): OCRResult {
   };
 }
 
-// ========== 替换 loadSample ==========
+// ===== 持久化工具 =====
+const STORAGE_KEY = 'drug_ocr_result';
 
-const loadSample = async () => {
-  setIsProcessing(true);
-  setResult(null);
+function saveResultToStorage(result: OCRResult) {
+  const stored: StoredResult = {
+    rawText: result.rawText,
+    drugName: result.drugName,
+    sections: result.sections.map(s => ({ title: s.title, content: s.content })),
+    warnings: result.warnings,
+  };
   try {
-    // 用示例文本模拟上传
-    const mockFile = new File(['示例说明书文本'], 'sample.txt', { type: 'text/plain' });
-    await processFile(mockFile);
-  } catch {
-    // fallback
-    await new Promise(r => setTimeout(r, 1800));
-    setResult(MOCK_OCR_RESULT);
-    setIsProcessing(false);
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(stored));
+  } catch (e) {
+    console.warn('无法保存解析结果到 localStorage', e);
   }
-};
+}
+
+function loadResultFromStorage(): OCRResult | null {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY);
+    if (!raw) return null;
+    const stored: StoredResult = JSON.parse(raw);
+    const sections = stored.sections.map(s => createSection(s.title, s.content));
+    return {
+      rawText: stored.rawText,
+      drugName: stored.drugName,
+      sections,
+      warnings: stored.warnings,
+    };
+  } catch (e) {
+    console.warn('无法读取 localStorage 解析结果', e);
+    return null;
+  }
+}
+
+function clearResultFromStorage() {
+  localStorage.removeItem(STORAGE_KEY);
+}
+
+// ========== 主组件 ==========
+export function DrugOCR() {
+  const [isDragging, setIsDragging] = useState(false);
+  const [isProcessing, setIsProcessing] = useState(false);
+  const [result, setResult] = useState<OCRResult | null>(null);
+  const [searchTerm, setSearchTerm] = useState("");
+  const [showCamera, setShowCamera] = useState(false);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    const saved = loadResultFromStorage();
+    if (saved) setResult(saved);
+  }, []);
+
+  const updateResult = useCallback((newResult: OCRResult) => {
+    setResult(newResult);
+    saveResultToStorage(newResult);
+  }, []);
+
+  const handleClear = () => {
+    setResult(null);
+    setSearchTerm('');
+    clearResultFromStorage();
+  };
+
+  // ===== 解析内联加粗 =====
+  const parseInline = (text: string): React.ReactNode => {
+    const parts = text.split(/(\*\*[^*]+\*\*)/g);
+    return parts.map((part, i) => {
+      if (part.startsWith("**") && part.endsWith("**")) {
+        return <strong key={i} style={{ fontWeight: 600, color: '#0c6e8a' }}>{part.slice(2, -2)}</strong>;
+      }
+      return part;
+    });
+  };
+
+  // ===== 增强的 renderContent =====
+  const renderContent = (content: string) => {
+    const lines = content.split("\n");
+    const elements: React.ReactNode[] = [];
+    let tableRows: React.ReactNode[] = [];
+    let inList = false;
+
+    const flushTable = () => {
+      if (tableRows.length > 0) {
+        elements.push(
+          <div key={`table-${elements.length}`} style={{ overflowX: "auto", marginTop: "0.4rem" }}>
+            <table style={{ borderCollapse: "collapse", width: "100%", borderRadius: "0.375rem", overflow: "hidden", border: "1px solid #d0ebf2" }}>
+              <tbody>{tableRows}</tbody>
+            </table>
+          </div>
+        );
+        tableRows = [];
+      }
+    };
+
+    lines.forEach((line, i) => {
+      const trimmed = line.trim();
+      const isTableLine = line.startsWith("|") && line.includes("|");
+
+      if (!isTableLine) flushTable();
+
+      if (trimmed === "") {
+        if (inList) elements.push(<div key={i} style={{ height: "0.2rem" }} />);
+        else elements.push(<div key={i} style={{ height: "0.5rem" }} />);
+        return;
+      }
+
+      if (line.startsWith("## ")) {
+        elements.push(
+          <h3 key={i} style={{ fontFamily: "'DM Sans', sans-serif", fontWeight: 600, fontSize: "1rem", marginTop: "0.75rem", marginBottom: "0.25rem", color: "#0c6e8a" }}>
+            {parseInline(line.slice(3))}
+          </h3>
+        );
+        inList = false;
+      } else if (line.startsWith("### ")) {
+        elements.push(
+          <h4 key={i} style={{ fontFamily: "'DM Sans', sans-serif", fontWeight: 600, fontSize: "0.875rem", marginTop: "0.5rem", marginBottom: "0.15rem", color: "#1a2332" }}>
+            {parseInline(line.slice(4))}
+          </h4>
+        );
+        inList = false;
+      } else if (line.startsWith("**") && line.endsWith("**")) {
+        elements.push(
+          <p key={i} style={{ fontFamily: "'DM Sans', sans-serif", fontWeight: 600, fontSize: "0.85rem", marginTop: "0.4rem", color: "#1a2332" }}>
+            {parseInline(line.slice(2, -2))}
+          </p>
+        );
+        inList = false;
+      } else if (line.startsWith("- ")) {
+        inList = true;
+        elements.push(
+          <li key={i} style={{ fontFamily: "'Inter', sans-serif", fontSize: "0.85rem", lineHeight: 1.6, color: "#2c3e50", marginLeft: "1.2rem", marginTop: "0.1rem", paddingLeft: "0.2rem", listStyleType: "disc" }}>
+            {parseInline(line.slice(2))}
+          </li>
+        );
+      } else if (line.startsWith("> ")) {
+        inList = false;
+        elements.push(
+          <div key={i} style={{ borderLeft: "4px solid #0c6e8a", marginTop: "0.5rem", background: "#e8f4f8", borderRadius: "0 0.25rem 0.25rem 0", padding: "0.5rem 0.75rem", fontSize: "0.82rem", color: "#0c6e8a", fontFamily: "'Inter', sans-serif" }}>
+            {parseInline(line.slice(2))}
+          </div>
+        );
+      } else if (isTableLine) {
+        const isSep = line.match(/^\|[\s\-|]+\|$/);
+        if (!isSep) {
+          const cells = line.split("|").filter(c => c.trim()).map(c => c.trim());
+          const isHeader = lines[i + 1]?.match(/^\|[\s\-|]+\|$/);
+          tableRows.push(
+            <tr key={i} style={{ borderTop: isHeader ? undefined : "1px solid #d0ebf2" }}>
+              {cells.map((cell, j) => {
+                const contentNode = parseInline(cell);
+                return isHeader
+                  ? <th key={j} style={{ padding: "0.35rem 0.65rem", fontFamily: "'DM Sans', sans-serif", fontWeight: 600, fontSize: "0.78rem", textAlign: "left", background: "#e8f4f8", color: "#0c6e8a" }}>{contentNode}</th>
+                  : <td key={j} style={{ padding: "0.35rem 0.65rem", fontFamily: "'Inter', sans-serif", fontSize: "0.8rem", color: "#2c3e50" }}>{contentNode}</td>;
+              })}
+            </tr>
+          );
+        }
+      } else {
+        inList = false;
+        elements.push(
+          <p key={i} style={{ fontFamily: "'Inter', sans-serif", fontSize: "0.85rem", lineHeight: 1.65, color: "#2c3e50", marginTop: "0.15rem", marginBottom: "0.1rem" }}>
+            {parseInline(line)}
+          </p>
+        );
+      }
+    });
+
+    flushTable();
+    return elements;
+  };
+
+  // ===== 文件处理（无延迟） =====
+  const processFile = useCallback(async (file: File) => {
+    setIsProcessing(true);
+    setResult(null);
+    try {
+      const formData = new FormData();
+      formData.append('file', file);
+      formData.append('query', '请帮我解读这份药品说明书');
+      const response = await fetch(API_ENDPOINTS.instructionUpload, {
+        method: 'POST',
+        body: formData,
+      });
+      if (!response.ok) throw new Error(`HTTP ${response.status}: ${response.statusText}`);
+      const data = await response.json();
+      if (data.success) {
+        const parsed = parseBackendResponse(data.text, file.name);
+        updateResult(parsed);
+      } else {
+        throw new Error(data.error_message || '解析失败');
+      }
+    } catch (error) {
+      console.warn('后端调用失败，使用 Mock 数据:', error);
+      updateResult(MOCK_OCR_RESULT);
+    } finally {
+      setIsProcessing(false);
+    }
+  }, [updateResult]);
 
   const handleDrop = useCallback((e: React.DragEvent) => {
     e.preventDefault();
@@ -433,35 +659,38 @@ const loadSample = async () => {
     if (file) processFile(file);
   }, [processFile]);
 
-  
-  // ========== 替换 handleCameraCapture ==========
+  const handleCameraCapture = useCallback(async (dataUrl: string) => {
+    setIsProcessing(true);
+    setResult(null);
+    try {
+      const response = await fetch(dataUrl);
+      const blob = await response.blob();
+      const file = new File([blob], 'camera-capture.jpg', { type: 'image/jpeg' });
+      await processFile(file);
+    } catch {
+      updateResult(MOCK_OCR_RESULT);
+      setIsProcessing(false);
+    }
+  }, [processFile, updateResult]);
 
-const handleCameraCapture = useCallback(async (_dataUrl: string) => {
-  setIsProcessing(true);
-  setResult(null);
-  try {
-    // 将 dataUrl 转为 File 对象
-    const response = await fetch(_dataUrl);
-    const blob = await response.blob();
-    const file = new File([blob], 'camera-capture.jpg', { type: 'image/jpeg' });
-    await processFile(file);
-  } catch {
-    // fallback
-    await new Promise(r => setTimeout(r, 2200));
-    setResult(MOCK_OCR_RESULT);
-    setIsProcessing(false);
-  }
-}, [processFile]);
+  const loadSample = async () => {
+    setIsProcessing(true);
+    setResult(null);
+    try {
+      const mockFile = new File(['示例说明书文本'], 'sample.txt', { type: 'text/plain' });
+      await processFile(mockFile);
+    } catch {
+      updateResult(MOCK_OCR_RESULT);
+      setIsProcessing(false);
+    }
+  };
 
-  const highlightKeywords = searchTerm.trim()
-    ? [searchTerm.trim(), ...["禁忌", "过敏", "禁用", "慎用"].filter(k => MOCK_OCR_RESULT.rawText.includes(k))]
-    : ["禁用", "禁忌", "慎用", "过敏"];
-
+  // ===== 渲染 =====
   return (
     <div className="flex h-full gap-4">
       {showCamera && <CameraModal onCapture={handleCameraCapture} onClose={() => setShowCamera(false)} />}
 
-      {/* Left: Upload + OCR raw text */}
+      {/* 左侧：上传 + AI 解读 */}
       <div className="w-80 shrink-0 flex flex-col gap-3">
         <div
           onDragOver={e => { e.preventDefault(); setIsDragging(true); }}
@@ -481,7 +710,6 @@ const handleCameraCapture = useCallback(async (_dataUrl: string) => {
           </p>
         </div>
 
-        {/* Camera button */}
         <button
           onClick={() => setShowCamera(true)}
           className="flex items-center justify-center gap-2 rounded-xl border-2 border-dashed border-[#0c6e8a]/40 bg-[#e8f4f8] hover:bg-[#d0ebf2] hover:border-[#0c6e8a] transition-all py-3"
@@ -508,27 +736,27 @@ const handleCameraCapture = useCallback(async (_dataUrl: string) => {
           </div>
         </div>
 
-        {/* Raw OCR text */}
+        {/* AI 解读区域 - 使用 renderContent 支持加粗，不再使用 HighlightText */}
         {(result || isProcessing) && (
           <div className="flex-1 rounded-xl border border-border bg-card p-3 flex flex-col min-h-0">
-            <p className="mb-2" style={{ fontFamily: "'DM Sans', sans-serif", fontWeight: 600, fontSize: "0.78rem", color: "#5a7289" }}>OCR 识别原文</p>
+            <p className="mb-2" style={{ fontFamily: "'DM Sans', sans-serif", fontWeight: 600, fontSize: "0.78rem", color: "#5a7289" }}>AI 解读</p>
             {isProcessing ? (
               <div className="flex-1 flex items-center justify-center gap-2">
                 <Loader2 className="h-5 w-5 text-[#0c6e8a] animate-spin" />
-                <span style={{ fontFamily: "'Inter', sans-serif", fontSize: "0.82rem", color: "#5a7289" }}>正在识别文字…</span>
+                <span style={{ fontFamily: "'Inter', sans-serif", fontSize: "0.82rem", color: "#5a7289" }}>正在解读…</span>
               </div>
             ) : (
               <div className="flex-1 overflow-y-auto" style={{ scrollbarWidth: "none" }}>
-                <p style={{ fontFamily: "'JetBrains Mono', monospace", fontSize: "0.72rem", lineHeight: 1.7, color: "#2c3e50", whiteSpace: "pre-wrap" }}>
-                  <HighlightText text={result!.rawText} keywords={highlightKeywords} />
-                </p>
+                <div style={{ fontFamily: "'Inter', sans-serif", fontSize: "0.85rem", color: "#2c3e50" }}>
+                  {renderContent(result!.rawText)}
+                </div>
               </div>
             )}
           </div>
         )}
       </div>
 
-      {/* Right: Parsed analysis */}
+      {/* 右侧：结构化解析 */}
       <div className="flex-1 min-w-0 flex flex-col gap-3">
         {!result && !isProcessing && (
           <div className="flex-1 rounded-xl border border-border bg-card flex flex-col items-center justify-center text-center py-16">
@@ -562,14 +790,23 @@ const handleCameraCapture = useCallback(async (_dataUrl: string) => {
 
         {result && !isProcessing && (
           <div className="flex-1 overflow-y-auto flex flex-col gap-3" style={{ scrollbarWidth: "none" }}>
-            {/* Drug header */}
-            <div className="rounded-xl border border-[#0c6e8a]/30 bg-[#e8f4f8] p-4 flex items-center justify-between">
-              <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-xl bg-[#0c6e8a] flex items-center justify-center">
+            {/* 药品标题 + 清空按钮 */}
+            <div className="rounded-xl border border-[#0c6e8a]/30 bg-[#e8f4f8] p-4 flex items-center justify-between gap-3">
+              <div className="flex items-center gap-3 min-w-0 flex-1">
+                <div className="w-10 h-10 rounded-xl bg-[#0c6e8a] flex items-center justify-center shrink-0">
                   <Pill className="h-5 w-5 text-white" />
                 </div>
-                <div>
-                  <h2 style={{ fontFamily: "'DM Sans', sans-serif", fontWeight: 600, fontSize: "1.1rem", color: "#0c6e8a" }}>
+                <div className="min-w-0 flex-1">
+                  <h2
+                    style={{
+                      fontFamily: "'DM Sans', sans-serif",
+                      fontWeight: 600,
+                      fontSize: "1.1rem",
+                      color: "#0c6e8a",
+                      wordBreak: "break-word",
+                      overflowWrap: "break-word",
+                    }}
+                  >
                     {result.drugName}
                   </h2>
                   <p style={{ fontFamily: "'Inter', sans-serif", fontSize: "0.78rem", color: "#5a7289", marginTop: 1 }}>
@@ -577,13 +814,22 @@ const handleCameraCapture = useCallback(async (_dataUrl: string) => {
                   </p>
                 </div>
               </div>
-              <div className="flex items-center gap-1.5 rounded-lg bg-green-50 border border-green-200 px-3 py-1.5">
-                <CheckCircle className="h-3.5 w-3.5 text-green-600" />
-                <span style={{ fontFamily: "'DM Sans', sans-serif", fontWeight: 600, fontSize: "0.75rem", color: "#16a34a" }}>解析成功</span>
+              <div className="flex items-center gap-2 shrink-0">
+                <div className="flex items-center gap-1.5 rounded-lg bg-green-50 border border-green-200 px-3 py-1.5">
+                  <CheckCircle className="h-3.5 w-3.5 text-green-600" />
+                  <span style={{ fontFamily: "'DM Sans', sans-serif", fontWeight: 600, fontSize: "0.75rem", color: "#16a34a" }}>解析成功</span>
+                </div>
+                <button
+                  onClick={handleClear}
+                  className="p-1.5 rounded-lg hover:bg-gray-200/50 transition-colors"
+                  title="清除结果"
+                >
+                  <X className="h-4 w-4 text-gray-500" />
+                </button>
               </div>
             </div>
 
-            {/* Search bar */}
+            {/* 搜索框 */}
             <div className="relative">
               <input
                 type="text"
@@ -595,22 +841,18 @@ const handleCameraCapture = useCallback(async (_dataUrl: string) => {
               />
             </div>
 
-            {/* Warnings */}
+            {/* 警告 */}
             <div className="rounded-xl border border-red-200 bg-red-50 p-3">
               <div className="flex items-center gap-1.5 mb-2">
                 <AlertTriangle className="h-4 w-4 text-red-600" />
                 <h3 style={{ fontFamily: "'DM Sans', sans-serif", fontWeight: 600, fontSize: "0.875rem", color: "#dc2626" }}>禁忌与重要警告</h3>
               </div>
-              <ul className="flex flex-col gap-1">
-                {result.warnings.map((w, i) => (
-                  <li key={i} style={{ fontFamily: "'Inter', sans-serif", fontSize: "0.82rem", color: "#b91c1c", lineHeight: 1.6 }}>
-                    {w}
-                  </li>
-                ))}
-              </ul>
+              <div style={{ fontFamily: "'Inter', sans-serif", fontSize: "0.85rem", color: "#b91c1c" }}>
+                {renderContent(result.warnings.join('\n'))}
+              </div>
             </div>
 
-            {/* Parsed sections */}
+            {/* 结构化栏目 */}
             <div className="grid grid-cols-2 gap-3">
               {result.sections.map((section, i) => (
                 <div key={i} className={`rounded-xl border p-3 ${section.bgColor} ${section.borderColor}`}>
@@ -618,13 +860,9 @@ const handleCameraCapture = useCallback(async (_dataUrl: string) => {
                     {section.icon}
                     <h3 style={{ fontFamily: "'DM Sans', sans-serif", fontWeight: 600, fontSize: "0.875rem" }}>{section.title}</h3>
                   </div>
-                  <ul className="flex flex-col gap-1">
-                    {section.content.map((item, j) => (
-                      <li key={j} style={{ fontFamily: "'Inter', sans-serif", fontSize: "0.8rem", lineHeight: 1.65, color: "#374151" }}>
-                        <HighlightText text={item} keywords={searchTerm.trim() ? [searchTerm.trim()] : []} />
-                      </li>
-                    ))}
-                  </ul>
+                  <div style={{ fontFamily: "'Inter', sans-serif", fontSize: "0.85rem", color: "#374151" }}>
+                    {renderContent(section.content.join('\n'))}
+                  </div>
                 </div>
               ))}
             </div>

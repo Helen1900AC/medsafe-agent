@@ -229,10 +229,38 @@ export function QAChat() {
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages]);
 
+  // ===== 组件重新挂载时，自动恢复未完成的对话 =====
+useEffect(() => {
+  // 如果消息列表为空，不处理
+  if (messages.length === 0) return;
+
+  // 获取最后一条消息
+  const lastMsg = messages[messages.length - 1];
+
+  // 条件：最后一条是用户消息，且没有对应的助手回复（最后一条不是助手消息）
+  if (lastMsg.role === "user") {
+    // 检查是否有待处理的问题（防重复）
+    const pendingId = localStorage.getItem('pending_question_id');
+    
+    // 如果存在待处理问题，且与当前最后一条消息 ID 一致，则重发
+    if (pendingId === lastMsg.id) {
+      // 检查是否正在加载中，避免重复发送
+      if (!loading) {
+        console.log('🔄 检测到未完成的对话，自动重发:', lastMsg.content);
+        // 重新发送这条消息
+        sendMessage(lastMsg.content);
+        // 清除待处理标志（会在 sendMessage 中重新设置）
+        localStorage.removeItem('pending_question_id');
+      }
+    }
+  }
+}, []); // 仅在挂载时执行一次
+
   // ===== 清空对话 =====
   const clearChat = () => {
     if (window.confirm('确定要清空所有对话记录吗？')) {
       setMessages([]);
+      setActiveMessage(null);
       localStorage.removeItem('chat_messages');
     }
   };
@@ -247,7 +275,9 @@ export function QAChat() {
       content: text,
       timestamp: new Date(),
     };
+    
     setMessages(prev => [...prev, userMsg]);
+    localStorage.setItem('pending_question_id', userMsg.id);
     setInput("");
     setLoading(true);
 
@@ -291,12 +321,12 @@ export function QAChat() {
           duration: tc.duration || 0,
           status: tc.status || "success",
         })) || [],
-        sources: data.sources?.map((s: any) => ({
-          id: s.id || `s-${Date.now()}`,
-          title: s.title || "资料来源",
-          content: s.content || "",
-          score: s.score || 0,
-          category: s.category || "疾病科普",
+        sources: data.sources?.map((s: any, index: number) => ({
+        id: s.id || `s-${Date.now()}-${index}-${Math.random().toString(36).substring(2, 6)}`,
+        title: s.title || "资料来源",
+        content: s.content || "",
+        score: s.score || 0,
+        category: s.category || "参考资料",
         })) || [],
         safetyTrigger: data.risk_level === "high" ? data.risk_reason : undefined,
         isUncertain: data.answer?.includes("不确定") || false,
@@ -324,7 +354,10 @@ export function QAChat() {
       // 只有组件仍挂载时才重置 loading
       if (mountedRef.current) {
         setLoading(false);
+        
       }
+      // 在 finally 块中的 setLoading(false) 之后添加
+localStorage.removeItem('pending_question_id');
     }
   };
 
@@ -337,7 +370,20 @@ export function QAChat() {
 
   const activeAlerts = messages.filter(m => m.role === "assistant" && m.safetyTrigger && !dismissedAlerts.has(m.id));
 
+  // ===== 新增：解析行内 Markdown（加粗） =====
+  const parseInline = (text: string): React.ReactNode => {
+    const parts = text.split(/(\*\*[^*]+\*\*)/g);
+    return parts.map((part, i) => {
+      if (part.startsWith("**") && part.endsWith("**")) {
+        return <strong key={i} style={{ fontWeight: 600, color: '#0c6e8a' }}>{part.slice(2, -2)}</strong>;
+      }
+      return part;
+    });
+  };
+
+
   // ===== 自定义 Markdown 渲染 =====
+  // ===== 修改后的 renderContent（仅修改了调用 parseInline 的地方） =====
   const renderContent = (content: string) => {
     const lines = content.split("\n");
     const elements: React.ReactNode[] = [];
@@ -356,28 +402,13 @@ export function QAChat() {
       }
     };
 
-    const parseInline = (text: string): React.ReactNode => {
-      const parts = text.split(/(\*\*[^*]+\*\*)/g);
-      return parts.map((part, i) => {
-        if (part.startsWith("**") && part.endsWith("**")) {
-          return <strong key={i} style={{ fontWeight: 600 }}>{part.slice(2, -2)}</strong>;
-        }
-        return part;
-      });
-    };
-
     lines.forEach((line, i) => {
       const isTableLine = line.startsWith("|") && line.includes("|");
       if (!isTableLine) flushTable();
 
-      if (line.trim() === "") {
-        elements.push(<div key={i} style={{ height: "0.3rem" }} />);
-        return;
-      }
-
       if (line.startsWith("## ")) {
         elements.push(
-          <h3 key={i} style={{ fontFamily: "'DM Sans', sans-serif", fontWeight: 600, fontSize: "1rem", marginTop: "0.75rem", marginBottom: "0.25rem", color: "#0c6e8a" }}>
+          <h3 key={i} style={{ fontFamily: "'DM Sans', sans-serif", fontWeight: 600, fontSize: "1rem", marginTop: elements.length > 0 ? "0.75rem" : 0, marginBottom: "0.25rem", color: "#0c6e8a" }}>
             {parseInline(line.slice(3))}
           </h3>
         );
@@ -388,9 +419,10 @@ export function QAChat() {
           </h4>
         );
       } else if (line.startsWith("**") && line.endsWith("**")) {
+        // 整行加粗（保留原逻辑）
         elements.push(
           <p key={i} style={{ fontFamily: "'DM Sans', sans-serif", fontWeight: 600, fontSize: "0.85rem", marginTop: "0.4rem", color: "#1a2332" }}>
-            {line.slice(2, -2)}
+            {parseInline(line.slice(2, -2))}
           </p>
         );
       } else if (line.startsWith("- ")) {
@@ -421,6 +453,8 @@ export function QAChat() {
             </tr>
           );
         }
+      } else if (line.trim() === "") {
+        elements.push(<div key={i} style={{ height: "0.3rem" }} />);
       } else {
         elements.push(
           <p key={i} style={{ fontFamily: "'Inter', sans-serif", fontSize: "0.85rem", lineHeight: 1.65, color: "#2c3e50", marginTop: "0.15rem" }}>
@@ -433,6 +467,8 @@ export function QAChat() {
     flushTable();
     return elements;
   };
+
+  
 
   return (
     <div className="flex h-full gap-4">
@@ -573,6 +609,7 @@ export function QAChat() {
         </h2>
         <div className="flex-1 min-h-0">
           <ToolCallLog
+            key={activeMessage?.id || 'empty'}
             toolCalls={activeMessage?.toolCalls ?? []}
             sources={activeMessage?.sources ?? []}
           />

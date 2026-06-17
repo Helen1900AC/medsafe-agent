@@ -12,10 +12,10 @@ export interface ToolCall {
 
 export interface RetrievalSource {
   id: string;
-  title: string;
+  title: string;        // 后端返回的友好分类名（如“医疗科普”）
   content: string;
   score: number;
-  category: "疾病科普" | "用药安全" | "急救指引" | "药品说明";
+  category: string;     // 保留但不再使用
 }
 
 interface ToolCallLogProps {
@@ -37,14 +37,16 @@ const toolColor = (tool: string) => {
   return "text-teal-600 bg-teal-50 border-teal-200";
 };
 
-const categoryColor = (cat: string) => {
+// 根据分类名返回样式颜色
+const categoryColor = (category: string) => {
   const map: Record<string, string> = {
-    "疾病科普": "bg-blue-50 text-blue-700 border-blue-200",
+    "医疗科普": "bg-blue-50 text-blue-700 border-blue-200",
     "用药安全": "bg-teal-50 text-teal-700 border-teal-200",
     "急救指引": "bg-red-50 text-red-700 border-red-200",
-    "药品说明": "bg-purple-50 text-purple-700 border-purple-200",
+    "药品说明书": "bg-purple-50 text-purple-700 border-purple-200",
+    "参考资料": "bg-gray-50 text-gray-700 border-gray-200",
   };
-  return map[cat] || "bg-gray-50 text-gray-700 border-gray-200";
+  return map[category] || "bg-gray-50 text-gray-700 border-gray-200";
 };
 
 export function ToolCallLog({ toolCalls, sources }: ToolCallLogProps) {
@@ -79,6 +81,7 @@ export function ToolCallLog({ toolCalls, sources }: ToolCallLogProps) {
 
   return (
     <div className="flex flex-col gap-4 overflow-y-auto h-full pr-1" style={{ scrollbarWidth: "none" }}>
+      {/* 工具调用链路 */}
       {toolCalls.length > 0 && (
         <div>
           <h3 className="mb-2 flex items-center gap-1.5" style={{ fontFamily: "'DM Sans', sans-serif", fontWeight: 600, fontSize: "0.75rem", color: "#5a7289", textTransform: "uppercase", letterSpacing: "0.08em" }}>
@@ -120,6 +123,7 @@ export function ToolCallLog({ toolCalls, sources }: ToolCallLogProps) {
         </div>
       )}
 
+      {/* 知识库检索依据 */}
       {sources.length > 0 && (
         <div>
           <h3 className="mb-2 flex items-center gap-1.5" style={{ fontFamily: "'DM Sans', sans-serif", fontWeight: 600, fontSize: "0.75rem", color: "#5a7289", textTransform: "uppercase", letterSpacing: "0.08em" }}>
@@ -127,32 +131,37 @@ export function ToolCallLog({ toolCalls, sources }: ToolCallLogProps) {
             知识库检索依据
           </h3>
           <div className="flex flex-col gap-1.5">
-            {sources.map((src) => (
-              <div key={src.id} className="rounded-md border border-border bg-card overflow-hidden">
-                <button
-                  onClick={() => toggleSource(src.id)}
-                  className="w-full flex items-center gap-2 px-3 py-2 text-left hover:bg-muted transition-colors"
-                >
-                  <span className={`shrink-0 inline-flex items-center rounded px-1.5 py-0.5 border text-[0.65rem] font-medium ${categoryColor(src.category)}`}>
-                    {src.category}
-                  </span>
-                  <span className="flex-1 truncate text-foreground" style={{ fontFamily: "'Inter', sans-serif", fontSize: "0.78rem" }}>
-                    {src.title}
-                  </span>
-                  <span style={{ fontFamily: "'JetBrains Mono', monospace", fontSize: "0.68rem", color: "#0c6e8a", fontWeight: 600 }}>
-                    {(src.score * 100).toFixed(0)}%
-                  </span>
-                  {expandedSources.has(src.id) ? <ChevronDown className="h-3 w-3 shrink-0 text-muted-foreground" /> : <ChevronRight className="h-3 w-3 shrink-0 text-muted-foreground" />}
-                </button>
-                {expandedSources.has(src.id) && (
-                  <div className="px-3 pb-3 border-t border-border bg-muted/30">
-                    <p className="mt-2 text-foreground" style={{ fontFamily: "'Inter', sans-serif", fontSize: "0.78rem", lineHeight: 1.6 }}>
-                      {src.content}
-                    </p>
-                  </div>
-                )}
-              </div>
-            ))}
+            {sources.map((src) => {
+              // 用后端返回的 title（友好分类名）作为标签
+              const displayCategory = src.title || src.category || "参考资料";
+              return (
+                <div key={src.id} className="rounded-md border border-border bg-card overflow-hidden">
+                  <button
+                    onClick={() => toggleSource(src.id)}
+                    className="w-full flex items-center gap-2 px-3 py-2 text-left hover:bg-muted transition-colors"
+                  >
+                    {/* 标签：使用友好分类名 */}
+                    <span className={`shrink-0 inline-flex items-center rounded px-1.5 py-0.5 border text-[0.65rem] font-medium ${categoryColor(displayCategory)}`}>
+                      {displayCategory}
+                    </span>
+                    {/* 不再显示文件名/路径 */}
+                    <span className="flex-1" />
+                    {/* 百分比 */}
+                    <span style={{ fontFamily: "'JetBrains Mono', monospace", fontSize: "0.68rem", color: "#0c6e8a", fontWeight: 600 }}>
+                      {(src.score * 100).toFixed(0)}%
+                    </span>
+                    {expandedSources.has(src.id) ? <ChevronDown className="h-3 w-3 shrink-0 text-muted-foreground" /> : <ChevronRight className="h-3 w-3 shrink-0 text-muted-foreground" />}
+                  </button>
+                  {expandedSources.has(src.id) && (
+                    <div className="px-3 pb-3 border-t border-border bg-muted/30">
+                      <p className="mt-2 text-foreground" style={{ fontFamily: "'Inter', sans-serif", fontSize: "0.78rem", lineHeight: 1.6 }}>
+                        {src.content}
+                      </p>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
           </div>
         </div>
       )}
