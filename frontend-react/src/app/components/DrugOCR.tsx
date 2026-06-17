@@ -1,5 +1,5 @@
 import { useState, useRef, useCallback, useEffect } from "react";
-import { Upload, FileText, Loader2, AlertTriangle, CheckCircle, Info, Users, Activity, Pill, Camera, X, Circle } from "lucide-react";
+import { Upload, FileText, Loader2, AlertTriangle, CheckCircle, Info, Users, Activity, Pill, Camera, X } from "lucide-react";
 import { API_ENDPOINTS } from '../../config';
 
 // ===== 类型定义 =====
@@ -26,7 +26,7 @@ interface StoredResult {
   warnings: string[];
 }
 
-// ===== 完整的 Mock 数据（阿莫西林胶囊） =====
+// ===== Mock 数据（阿莫西林胶囊） =====
 const MOCK_OCR_RESULT: OCRResult = {
   rawText: `阿莫西林胶囊
 【药品名称】通用名：阿莫西林胶囊 英文名：Amoxicillin Capsules 汉语拼音：Amoxilin Jiaonang
@@ -109,7 +109,7 @@ const SAMPLE_TEXTS = [
   "二甲双胍片（降糖药）",
 ];
 
-// ===== 工具函数：清理 Markdown 标记（仅用于结构化内容，不用于 rawText） =====
+// ===== 工具函数 =====
 function cleanMarkdown(raw: string): string {
   return raw
     .replace(/^#{1,6}\s*/gm, '')
@@ -212,7 +212,7 @@ function CameraModal({ onCapture, onClose }: { onCapture: (dataUrl: string) => v
   );
 }
 
-// ===== 创建 ParsedSection（完整映射） =====
+// ===== 创建 ParsedSection =====
 function createSection(title: string, content: string[]): ParsedSection {
   const iconMap: Record<string, React.ReactNode> = {
     '适应症': <Activity className="h-4 w-4" />,
@@ -268,7 +268,7 @@ function createSection(title: string, content: string[]): ParsedSection {
   };
 }
 
-// ===== 后备解析：使用【】正则 =====
+// ===== 后备解析 =====
 function parseWithBrackets(text: string): ParsedSection[] {
   const sections: ParsedSection[] = [];
   const titles = ['适应症', '用法用量', '不良反应', '禁忌', '注意事项', '特殊人群', '特殊人群用药', '相互作用', '贮藏'];
@@ -286,8 +286,17 @@ function parseWithBrackets(text: string): ParsedSection[] {
   return sections;
 }
 
-// ===== 主解析函数 =====
+// ===== 主解析函数（修复语法错误 + 添加特征检测） =====
 function parseBackendResponse(text: string, fileName: string): OCRResult {
+  // --- 药品说明书特征检测（非药品内容直接抛错） ---
+  if (!text.includes('【') && !text.includes('药品') && !text.includes('适应症')) {
+    throw new Error('未识别到有效的药品说明书内容，请上传正确图片');
+  }
+  const hasDrugKeywords = /【药品名称】|适应症|【用法用量】|【不良反应】/.test(text);
+  if (!hasDrugKeywords) {
+    throw new Error('INVALID_DRUG_DATA'); // 前端据此显示友好提示
+  }
+
   // ---- 1. 提取药品名称 ----
   let drugName = '';
   const nameLineMatch = text.match(/【药品名称】\s*([^\n]+)/);
@@ -429,7 +438,7 @@ function parseBackendResponse(text: string, fileName: string): OCRResult {
   };
 }
 
-// ===== 持久化工具 =====
+// ===== 持久化 =====
 const STORAGE_KEY = 'drug_ocr_result';
 
 function saveResultToStorage(result: OCRResult) {
@@ -473,6 +482,7 @@ export function DrugOCR() {
   const [isDragging, setIsDragging] = useState(false);
   const [isProcessing, setIsProcessing] = useState(false);
   const [result, setResult] = useState<OCRResult | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);  // 🟢 新增错误状态
   const [searchTerm, setSearchTerm] = useState("");
   const [showCamera, setShowCamera] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
@@ -485,15 +495,17 @@ export function DrugOCR() {
   const updateResult = useCallback((newResult: OCRResult) => {
     setResult(newResult);
     saveResultToStorage(newResult);
+    setErrorMsg(null);
   }, []);
 
   const handleClear = () => {
     setResult(null);
     setSearchTerm('');
+    setErrorMsg(null);
     clearResultFromStorage();
   };
 
-  // ===== 🟢 新增高亮逻辑 =====
+  // ===== 高亮逻辑 =====
   const highlightText = (text: string): React.ReactNode => {
     if (!searchTerm.trim()) return text;
     const escaped = searchTerm.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -518,14 +530,10 @@ export function DrugOCR() {
     });
   };
 
-  // ===== 解析内联加粗（并应用高亮） =====
   const parseInline = (text: string): React.ReactNode => {
     const parts = text.split(/(\*\*[^*]+\*\*)/g);
     return parts.map((part, i) => {
       if (part.startsWith('**') && part.endsWith('**')) {
-        // 加粗部分仍然保留加粗样式，内部也可高亮（因为 recursive 处理？但为了简单，我们仅对纯文本高亮）
-        // 为了保留加粗并高亮内部文字，可以递归调用 parseInline 或直接 highlightText
-        // 这里简单处理：将加粗内容去除星号后应用高亮
         const inner = part.slice(2, -2);
         return (
           <strong key={i} style={{ fontWeight: 600, color: '#0c6e8a' }}>
@@ -537,7 +545,6 @@ export function DrugOCR() {
     });
   };
 
-  // ===== 增强的 renderContent =====
   const renderContent = (content: string) => {
     const lines = content.split("\n");
     const elements: React.ReactNode[] = [];
@@ -634,10 +641,11 @@ export function DrugOCR() {
     return elements;
   };
 
-  // ===== 文件处理（无延迟） =====
+  // ===== 文件处理（优化错误处理） =====
   const processFile = useCallback(async (file: File) => {
     setIsProcessing(true);
     setResult(null);
+    setErrorMsg(null);
     try {
       const formData = new FormData();
       formData.append('file', file);
@@ -654,9 +662,17 @@ export function DrugOCR() {
       } else {
         throw new Error(data.error_message || '解析失败');
       }
-    } catch (error) {
-      console.warn('后端调用失败，使用 Mock 数据:', error);
-      updateResult(MOCK_OCR_RESULT);
+    } catch (error: any) {
+      console.warn('处理文件出错:', error);
+      const msg = error.message || '';
+      // 如果是无效药品数据，显示错误提示，不使用 Mock
+      if (msg === 'INVALID_DRUG_DATA' || msg.includes('未识别到有效的药品说明书内容')) {
+        setErrorMsg('未识别到有效的药品说明书内容，请上传正确的药品图片或PDF文件。');
+      } else {
+        // 其他错误（如网络故障）使用 Mock 数据以便演示
+        console.warn('后端调用失败，使用 Mock 数据:', error);
+        updateResult(MOCK_OCR_RESULT);
+      }
     } finally {
       setIsProcessing(false);
     }
@@ -679,12 +695,14 @@ export function DrugOCR() {
   const handleCameraCapture = useCallback(async (dataUrl: string) => {
     setIsProcessing(true);
     setResult(null);
+    setErrorMsg(null);
     try {
       const response = await fetch(dataUrl);
       const blob = await response.blob();
       const file = new File([blob], 'camera-capture.jpg', { type: 'image/jpeg' });
       await processFile(file);
-    } catch {
+    } catch (error) {
+      console.warn('相机捕获失败:', error);
       updateResult(MOCK_OCR_RESULT);
       setIsProcessing(false);
     }
@@ -693,10 +711,12 @@ export function DrugOCR() {
   const loadSample = async () => {
     setIsProcessing(true);
     setResult(null);
+    setErrorMsg(null);
     try {
       const mockFile = new File(['示例说明书文本'], 'sample.txt', { type: 'text/plain' });
       await processFile(mockFile);
-    } catch {
+    } catch (error) {
+      console.warn('示例加载失败:', error);
       updateResult(MOCK_OCR_RESULT);
       setIsProcessing(false);
     }
@@ -753,7 +773,7 @@ export function DrugOCR() {
           </div>
         </div>
 
-        {/* AI 解读区域 - 使用 renderContent 支持加粗，现在也支持高亮 */}
+        {/* AI 解读区域 */}
         {(result || isProcessing) && (
           <div className="flex-1 rounded-xl border border-border bg-card p-3 flex flex-col min-h-0">
             <p className="mb-2" style={{ fontFamily: "'DM Sans', sans-serif", fontWeight: 600, fontSize: "0.78rem", color: "#5a7289" }}>AI 解读</p>
@@ -775,7 +795,26 @@ export function DrugOCR() {
 
       {/* 右侧：结构化解析 */}
       <div className="flex-1 min-w-0 flex flex-col gap-3">
-        {!result && !isProcessing && (
+        {/* 错误提示（新增） */}
+        {errorMsg && !isProcessing && (
+          <div className="flex-1 rounded-xl border border-red-300 bg-red-50 flex flex-col items-center justify-center text-center py-16 px-6">
+            <AlertTriangle className="h-12 w-12 text-red-500 mb-4" />
+            <h3 style={{ fontFamily: "'DM Sans', sans-serif", fontWeight: 600, fontSize: "1rem", color: "#b91c1c" }}>
+              无法识别药品说明书
+            </h3>
+            <p style={{ fontFamily: "'Inter', sans-serif", fontSize: "0.85rem", color: "#7f1d1d", maxWidth: "22rem", lineHeight: 1.6 }}>
+              {errorMsg}
+            </p>
+            <button
+              onClick={() => setErrorMsg(null)}
+              className="mt-4 px-4 py-2 rounded-lg bg-red-600 text-white hover:bg-red-700 transition-colors text-sm"
+            >
+              重新上传
+            </button>
+          </div>
+        )}
+
+        {!result && !isProcessing && !errorMsg && (
           <div className="flex-1 rounded-xl border border-border bg-card flex flex-col items-center justify-center text-center py-16">
             <FileText className="h-12 w-12 mb-4 text-muted-foreground opacity-30" />
             <h3 style={{ fontFamily: "'DM Sans', sans-serif", fontWeight: 600, fontSize: "1rem", color: "#1a2332", marginBottom: "0.4rem" }}>
@@ -805,7 +844,7 @@ export function DrugOCR() {
           </div>
         )}
 
-        {result && !isProcessing && (
+        {result && !isProcessing && !errorMsg && (
           <div className="flex-1 overflow-y-auto flex flex-col gap-3" style={{ scrollbarWidth: "none" }}>
             {/* 药品标题 + 清空按钮 */}
             <div className="rounded-xl border border-[#0c6e8a]/30 bg-[#e8f4f8] p-4 flex items-center justify-between gap-3">
