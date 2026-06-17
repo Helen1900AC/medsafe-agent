@@ -31,6 +31,8 @@ class RagToolOutput(BaseModel):
     query: str
     answer: str
     sources: List[SourceItem]
+    risk_level: Optional[str] = None      # 新增
+    risk_reason: Optional[str] = None     # 新增
     error_message: Optional[str] = None
     tool_calls: List[ToolCallItem] = []  
     reasoning_steps: Optional[List[Dict]] = []

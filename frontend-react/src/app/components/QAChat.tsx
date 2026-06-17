@@ -228,6 +228,14 @@ export function QAChat() {
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages]);
+    useEffect(() => {
+
+  // 检查是否已有该测试消息（避免多次添加）
+  const hasTest = messages.some(m => m.id.startsWith('test-'));
+  if (!hasTest && messages.length === 0) {
+    setMessages(prev => [...prev, testMsg]);
+  }
+}, []);
 
   // ===== 组件重新挂载时，自动恢复未完成的对话 =====
 useEffect(() => {

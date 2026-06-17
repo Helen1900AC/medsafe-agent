@@ -103,6 +103,8 @@ def agent_result_to_rag_output(result: Dict[str, Any], query: str) -> RagToolOut
         sources=sources,
         tool_calls=tool_calls,                # 新增字段
         reasoning_steps=reasoning_steps,      # 新增字段
+        risk_level=result.get("risk_level", "low"),      # 新增
+        risk_reason=result.get("risk_reason", ""),       # 新增
         error_message=result.get("error_message"),
     )
 
