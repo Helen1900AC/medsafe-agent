@@ -18,6 +18,8 @@ python-multipart>=0.0.6        # FastAPI 文件上传支持
 pymupdf>=1.23.0                # PDF 文本提取
 pillow>=10.0.0                 # 图片处理
 easyocr>=1.7.0                 # 图片 OCR 文字识别
+paddleocr>=2.7.0               # 中文说明书 OCR，优先用于密集小字图片
+paddlepaddle>=2.5.0            # PaddleOCR 推理依赖；GPU 环境可按官方说明替换为 GPU 版
 numpy>=1.24.0                  # EasyOCR 依赖
 
 # ---------- RAG 向量数据库与检索 ----------

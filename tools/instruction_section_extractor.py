@@ -63,6 +63,12 @@ ALL_HEADERS = sorted(HEADER_TO_FIELD.keys(), key=len, reverse=True)
 
 def _normalize_text(text: str) -> str:
     text = text.replace("\r", "\n")
+    text = text.replace("（", "(").replace("）", ")")
+    text = text.replace("【", "[").replace("】", "]")
+    text = text.replace("〔", "[").replace("〕", "]")
+    text = text.replace("［", "[").replace("］", "]")
+    text = text.replace("「", "]").replace("」", "]")
+    text = text.replace("：", ":")
 
     # 统一 OCR 常见括号
     bracket_pairs = {
@@ -113,6 +119,7 @@ def _normalize_text(text: str) -> str:
         return f"[{inner}]"
 
     text = re.sub(r"\[([^\]]{1,30})\]", clean_bracket, text)
+    text = re.sub(r"\(([^\)\]\n]{1,30})[\)\]]", clean_bracket, text)
 
     text = re.sub(r"[ \t]+", " ", text)
     text = re.sub(r"\n{2,}", "\n", text)
@@ -185,6 +192,7 @@ def _find_headers(text: str) -> List[Tuple[int, int, str, str]]:
         field = HEADER_TO_FIELD[header]
 
         patterns = [
+            rf"[\[(]\s*{re.escape(header)}\s*[\])]?\s*[:：]?",
             rf"\[{re.escape(header)}\]\s*[:：]?",
             rf"(?m)^\s*{re.escape(header)}\s*[:：]",
             rf"(?m)^\s*{re.escape(header)}\s*$",

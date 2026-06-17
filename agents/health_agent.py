@@ -1,12 +1,9 @@
-# agents/health_agent.py
 from typing import Any, Dict, List
-
 
 try:
     from config.llm_client import call_llm
 except Exception:
     call_llm = None
-
 
 from agents.safety_agent import safety_agent
 from schemas.tool_schemas import GroundingCheckInput
@@ -21,8 +18,19 @@ def _get_value(obj: Any, key: str, default: Any = None) -> Any:
     return getattr(obj, key, default)
 
 
+def _make_friendly_title(source: str) -> str:
+    if source.startswith("data/raw/medical/"):
+        return "医疗科普"
+    elif source.startswith("data/raw/drug/"):
+        return "用药安全"
+    elif source.startswith("data/raw/instruction/"):
+        return "药品说明书"
+    else:
+        return "参考资料"
+
+
 def _extract_reliable_sources(tool_result: Dict[str, Any]) -> List[Dict[str, Any]]:
-    """从 RAG 工具返回结果中提取 reliable=True 的证据。"""
+    """从 RAG 工具返回结果中提取 reliable=True 的证据，并转为友好标题。"""
     evidence = tool_result.get("evidence", []) or []
     reliable_sources = []
 
@@ -30,8 +38,8 @@ def _extract_reliable_sources(tool_result: Dict[str, Any]) -> List[Dict[str, Any
         if item.get("reliable", True):
             source = item.get("source", "")
             reliable_sources.append({
-                "title": source,
-                "source": source,
+                "title": _make_friendly_title(source),   # 友好名称
+                "source": source,                         # 保留原始路径
                 "content": item.get("content", ""),
                 "distance": item.get("distance", None),
                 "score": item.get("distance", None),
