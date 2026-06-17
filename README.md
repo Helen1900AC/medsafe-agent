@@ -331,19 +331,19 @@ RAG 依赖说明：
 | 依赖 | 作用 |
 | ---- | ---- |
 | `chromadb` | 本项目使用的向量数据库，用于持久化保存医疗科普和药品安全文档向量，并支持相似度检索 |
-| `sentence-transformers` | 提供文本向量化能力，用于将用户问题和知识库文本转换为向量 |
-| `huggingface_hub` | 用于下载和缓存向量模型相关资源 |
+| `sentence-transformers` | 用于加载 `models/bge-small-zh-v1.5` 向量模型，并将用户问题和知识库文本编码成向量 |
+| `huggingface_hub` | 用于下载和缓存 Hugging Face 模型资源；如果模型已经放在本地 `models/` 目录，则运行时会优先读取本地模型 |
 
 如果在 AutoDL 云服务器上开发，建议将项目、模型、数据库和缓存统一放到数据盘，避免占用系统盘：
 
 ```bash
 cd /root/autodl-tmp
-mkdir -p medsafe_project/{data/raw/medical,data/raw/drug,data/cleaned,rag/chroma_db,tools,models,pip_cache}
-cd medsafe_project
+mkdir -p 医疗健康agent/{data/raw/medical,data/raw/drug,data/cleaned,rag/chroma_db,tools,models,pip_cache}
+cd 医疗健康agent
 
-export PIP_CACHE_DIR=/root/autodl-tmp/medsafe_project/pip_cache
-export HF_HOME=/root/autodl-tmp/medsafe_project/hf_cache
-export TRANSFORMERS_CACHE=/root/autodl-tmp/medsafe_project/hf_cache
+export PIP_CACHE_DIR=/root/autodl-tmp/医疗健康agent/pip_cache
+export HF_HOME=/root/autodl-tmp/医疗健康agent/hf_cache
+export TRANSFORMERS_CACHE=/root/autodl-tmp/医疗健康agent/hf_cache
 export HF_ENDPOINT=https://hf-mirror.com
 ```
 
@@ -707,132 +707,126 @@ http://服务器IP:7860
 
 ### 1. RAG 知识库与检索实现
 
-RAG 知识库用于补充大模型自身知识的不确定性，为健康科普回答和用药安全回答提供可检索、可追溯的原文依据。当前版本将知识库划分为两类：一类面向常见疾病、健康管理、预防护理等健康科普问题；另一类面向常见药品适应症、禁忌、不良反应、注意事项和特殊人群用药提醒等药品安全问题。
+RAG 知识库用于补充大模型自身知识的不确定性，为健康科普回答和用药安全回答提供可检索、可追溯的原文依据。当前项目将知识库划分为两类：一类面向常见疾病、健康管理、预防护理等医疗科普问题；另一类面向常见药品适应症、禁忌、不良反应、注意事项等药品安全问题。
 
-RAG 模块是本项目中“知识准备、向量建库、语义检索”这一整条链路的核心，采用“医疗科普知识库 + 药品安全知识库”双库方案，将不同类型的问题分别路由到对应集合中检索，以减少主题混杂带来的召回误差。
+RAG 模块是本项目中“知识准备、向量建库、语义检索”这一整条链路的核心，采用“医疗科普知识库 + 药品安全知识库”双库方案。这样做的好处是：用户询问疾病管理、症状区分等问题时，只检索医疗科普集合；用户询问药品注意事项、过敏处理等问题时，只检索药品安全集合，从而减少不同主题资料混在一起造成的召回误差。
 
-这里需要特别说明：`data/` 与真正的 RAG 知识库不是一回事。`data/raw/medical/`、`data/raw/drug/` 和 `data/cleaned/` 存放的是原始资料与清洗后的文本，属于知识库构建前的数据准备部分；这些文本经过切片、向量化和入库后，最终写入 `rag/chroma_db/`。因此，运行时真正供系统检索使用的 RAG 知识库，是 `rag/chroma_db/` 中持久化保存的向量数据库内容，而不是 `data/` 目录本身。
+这里需要特别说明：`data/` 与真正的 RAG 知识库不是一回事。`data/raw/medical/` 和 `data/raw/drug/` 存放的是原始公开资料，`data/cleaned/` 存放的是清洗后的中间文本；这些文本经过切片、向量化和入库后，最终写入 `rag/chroma_db/`。因此，运行时真正供系统检索使用的 RAG 知识库，是 `rag/chroma_db/` 中持久化保存的 ChromaDB 向量数据库内容，而不是 `data/` 目录本身。
 
 `rag/` 目录负责知识库构建与检索：
 
-| 文件                 | 功能                                                      |
-| -------------------- | --------------------------------------------------------- |
-| `build_vector_db.py` | 读取原始资料，完成文本清洗、切片、向量化，并写入 ChromaDB |
-| `retriever.py`       | 封装统一检索逻辑，向上为检索工具提供稳定接口              |
+| 文件 | 功能 |
+| ---- | ---- |
+| `build_vector_db.py` | 从 `data/raw/medical/` 和 `data/raw/drug/` 读取 `.md` / `.txt` 文件，完成文本清洗、切片、向量化，并写入 ChromaDB |
+| `retriever.py` | 加载向量模型和 ChromaDB，封装统一检索逻辑，向上为 `medical_rag_search.py` 与 `drug_safety_search.py` 提供稳定接口 |
 
+当前实现参数如下：
+
+- 向量模型：`models/bge-small-zh-v1.5`
+- 模型来源名称：`BAAI/bge-small-zh-v1.5`
+- 向量模型调用库：`sentence-transformers`
 - 向量数据库：`ChromaDB`
-- 向量库路径：`/root/autodl-tmp/medsafe_project/rag/chroma_db`
+- 向量库路径：`/root/autodl-tmp/医疗健康agent/rag/chroma_db`
 - 原始资料目录：`data/raw/medical/`、`data/raw/drug/`
 - 清洗后资料目录：`data/cleaned/`
 - 医疗健康集合：`medical_knowledge`
 - 药品安全集合：`drug_safety`
-- chunk_size：默认 `450`
-- overlap：默认 `80`
-- top_k：默认 `4`
-- 距离阈值：默认 `0.65`，当最相关结果距离大于阈值时，工具会提示“当前资料库未检索到足够可靠的依据”
-- 知识库资料来源：医疗健康科普资料、慢病管理资料、常见症状健康教育资料、常见药品说明书和用药安全资料
-- 文档预处理：去除多余空白、统一换行、过滤空文本，并保留来源文件名、知识类别、文本块序号等 metadata
-- 切片方式：采用滑动窗口切片，兼顾局部语义完整性和检索精度
-- 建库流程：原始资料读取 → 文本清洗 → 切片 → 文本向量化 → 写入 ChromaDB
-- 检索流程：用户问题 → 文本向量化 → ChromaDB 相似度检索 → 距离阈值判断 → 返回 evidence 给 Agent
+- 建库默认参数：`chunk_size = 450`，`overlap = 80`
+- 检索默认参数：`top_k = 4`
+- 距离阈值：`distance_threshold = 0.90`，`distance` 越小表示越相关；当命中结果距离大于阈值时，工具会将该片段标记为不可靠依据
 
-本模块对应的实际目录组织如下：
+其中，`bge-small-zh-v1.5` 是本项目使用的文本向量模型。它不是负责生成回答的大语言模型，而是负责把“用户问题”和“知识库文本片段”转换成向量。转换完成后，ChromaDB 会根据向量距离查找语义最接近的资料片段。`sentence-transformers` 则是加载和调用该向量模型的 Python 库，代码中通过 `SentenceTransformer(...)` 读取本地模型并执行 `encode()` 生成向量。
+
+本项目当前使用的公开资料包括：
+
+- 医疗科普资料：`hypertension.md`、`diabetes.md`、`influenza.md`、`common_cold.md`
+- 药品安全资料：`ibuprofen.md`、`amoxicillin.md`
+
+这些文件分别放在：
 
 ```text
 data/
 ├── raw/
-│   ├── medical/      # 医疗健康科普原始资料
-│   └── drug/         # 药品安全原始资料
-└── cleaned/          # 清洗后的中间文本
+│   ├── medical/      # 高血压、糖尿病、流行性感冒、普通感冒等公开医疗科普页面
+│   └── drug/         # 布洛芬、阿莫西林等公开药品页面
+└── cleaned/          # build_vector_db.py 清洗后生成的中间文本
 
 rag/
 ├── build_vector_db.py
 ├── retriever.py
-└── chroma_db/          # 向量库持久化目录
+└── chroma_db/        # ChromaDB 向量库持久化目录
 
 tools/
 ├── medical_rag_search.py
 └── drug_safety_search.py
+
+models/
+└── bge-small-zh-v1.5 # 本地向量模型目录
 ```
-
-在服务器上的实际落地路径如下：
-
-```bash
-/root/autodl-tmp/medsafe_project/
-├── data/raw/medical
-├── data/raw/drug
-├── data/cleaned
-├── rag
-│   └── chroma_db
-├── tools
-└── models
-```
-
-初始化时，项目会统一将模型缓存、pip 缓存和向量数据库放在数据盘，避免占用系统盘空间。
 
 具体实现流程如下：
 
 1. 资料收集与分类  
-   将原始资料按主题拆分为两类，分别放入 `data/raw/medical/` 和 `data/raw/drug/`。前者主要包含常见疾病科普、慢病管理、健康生活方式、症状识别等内容；后者主要包含药品说明书、用药禁忌、不良反应、特殊人群用药提醒等内容。
+   将公开医疗科普资料放入 `data/raw/medical/`，将公开药品资料放入 `data/raw/drug/`。当前医疗部分围绕高血压、糖尿病、流行性感冒和普通感冒；药品部分围绕布洛芬和阿莫西林。
 
 2. 文本清洗  
-   `build_vector_db.py` 会先对原始文本进行预处理，包括去除多余空白、统一换行格式、过滤空文本，并保留来源文件名、知识类别等 metadata。清洗后的文本可以额外保存到 `data/cleaned/`，便于后续检查数据质量。
+   `build_vector_db.py` 会对原始文本进行预处理，包括统一换行、压缩多余空格、过滤空文本，并保留来源文件名、知识类别、文本块序号等 metadata。清洗后的文本会写入 `data/cleaned/`，便于检查建库前的数据质量。
 
 3. 文本切片  
-   为了兼顾语义完整性与检索精度，RAG 模块采用滑动窗口切片。当前默认参数为 `chunk_size = 450`、`overlap = 80`。其中 `chunk_size` 控制每个文本块的长度，`overlap` 用于保留相邻块之间的上下文衔接，减少关键信息恰好落在切片边界时造成的语义断裂。
+   RAG 模块采用滑动窗口切片。`chunk_size` 控制每个文本块的最大长度，`overlap` 控制相邻文本块之间保留多少重叠内容。重叠的作用是减少关键信息恰好落在切片边界时造成的语义断裂。本项目统一使用默认值 `450/80`，即每个文本块最多约 450 个字符，相邻文本块之间保留约 80 个字符的重叠内容。
 
 4. 向量化与建库  
-   切片后的文本会通过向量模型生成向量，再写入 ChromaDB。建库时分别创建 `medical_knowledge` 和 `drug_safety` 两个集合，从而实现按知识类型独立管理、独立检索。
+   切片后的文本会通过 `models/bge-small-zh-v1.5` 生成向量，再写入 `rag/chroma_db/`。建库时分别创建 `medical_knowledge` 和 `drug_safety` 两个集合，从而实现按知识类型独立管理、独立检索。
 
 5. 检索封装  
-   `retriever.py` 统一封装查询向量生成、相似度检索、距离阈值判断和结果格式化逻辑；`medical_rag_search.py` 与 `drug_safety_search.py` 只需要限定检索类别并调用统一检索入口，就可以返回一致的数据结构供 Agent 使用。
+   `retriever.py` 统一封装查询向量生成、ChromaDB 相似度检索、距离阈值判断和结果格式化逻辑。`medical_rag_search.py` 与 `drug_safety_search.py` 是面向 Agent 的工具封装，分别调用医疗科普集合和药品安全集合，并返回统一结构的检索结果。
 
-也就是说，这部分不是单纯“查数据库”，而是把“原始资料整理 → 可检索文本块构建 → 向量存储 → 查询结果标准化输出”完整串了起来。
+也就是说，这部分不是单纯“查数据库”，而是把“原始资料整理 → 文本清洗 → 可检索文本块构建 → 向量存储 → 查询结果标准化输出”完整串了起来。
 
 向量库构建命令：
 
 ```bash
-python rag/build_vector_db.py --chunk-size 450 --overlap 80
+python rag/build_vector_db.py
 ```
 
 医疗健康科普检索工具测试：
 
 ```bash
-python tools/medical_rag_search.py "高血压日常怎么管理？"
+python tools/medical_rag_search.py
 ```
 
 药品安全检索工具测试：
 
 ```bash
-python tools/drug_safety_search.py "布洛芬有哪些注意事项？"
+python tools/drug_safety_search.py
 ```
-
-在实现上，`medical_rag_search.py` 与 `drug_safety_search.py` 是面向 Agent 的两层轻量工具封装：它们分别限定检索类别，并调用 `rag/retriever.py` 中统一的检索入口，返回一致的数据结构，方便 Agent 根据 `answerable` 字段判断当前问题是否具备足够可靠的知识依据。
-
-此外，这一部分还完成了基础调参工作。当前采用的 `chunk_size = 450`、`overlap = 80`、`top_k = 4` 是在“检索内容完整性”和“召回噪声控制”之间做出的折中选择：`chunk_size` 过小会导致上下文不足，`chunk_size` 过大又容易引入无关内容；`overlap` 过小会造成边界信息丢失，`overlap` 过大则会增加重复片段；`top_k` 过低可能漏召回，`top_k` 过高会让后续 Agent 接收到过多噪声证据。
 
 检索工具返回统一结构，便于 Agent 判断是否可以基于检索依据继续生成回答：
 
 ```python
 {
     "query": "用户问题",
-    "answerable": True,
-    "message": "已检索到相关资料。",
-    "evidence": [
+    "tool": "medical_rag_search 或 drug_safety_search",
+    "collection": "medical_knowledge 或 drug_safety",
+    "top_k": 4,
+    "distance_threshold": 0.90,
+    "has_reliable_evidence": True,
+    "success": True,
+    "results": [
         {
             "rank": 1,
             "content": "检索到的原文片段",
-            "metadata": {
-                "source": "资料来源文件",
-                "category": "medical 或 drug"
-            },
-            "distance": 0.32
+            "source": "资料来源文件",
+            "category": "medical 或 drug",
+            "chunk_index": 0,
+            "distance": 0.32,
+            "reliable": True
         }
     ]
 }
 ```
 
-如果 `answerable` 为 `False`，Agent 不应直接生成确定性医疗结论，而应提示“当前资料库未检索到可靠依据，建议咨询医生或药师”。该机制用于降低医疗问答中的幻觉风险。
+如果 `has_reliable_evidence` 为 `False`，Agent 不应直接生成确定性医疗结论，而应提示“当前资料库未检索到可靠依据，建议咨询医生或药师”。该机制用于降低医疗问答中的幻觉风险。
 
 ------
 
