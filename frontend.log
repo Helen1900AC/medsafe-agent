@@ -1,0 +1,9 @@
+
+> @figma/my-make-file@0.0.1 dev
+> vite --host
+
+
+  VITE v8.0.16  ready in 560 ms
+
+  ➜  Local:   http://localhost:5173/
+  ➜  Network: http://172.17.0.2:5173/

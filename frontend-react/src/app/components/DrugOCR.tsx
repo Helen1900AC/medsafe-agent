@@ -212,22 +212,6 @@ function CameraModal({ onCapture, onClose }: { onCapture: (dataUrl: string) => v
   );
 }
 
-// ===== HighlightText 组件（保留，但左侧不再使用，右侧搜索高亮可能用到，暂时保留） =====
-function HighlightText({ text, keywords }: { text: string; keywords: string[] }) {
-  if (!keywords.length) return <>{text}</>;
-  const regex = new RegExp(`(${keywords.map(k => k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join("|")})`, "g");
-  const parts = text.split(regex);
-  return (
-    <>
-      {parts.map((part, i) =>
-        keywords.includes(part) ? (
-          <mark key={i} style={{ background: "#fef08a", color: "#92400e", borderRadius: "2px", padding: "0 1px" }}>{part}</mark>
-        ) : part
-      )}
-    </>
-  );
-}
-
 // ===== 创建 ParsedSection（完整映射） =====
 function createSection(title: string, content: string[]): ParsedSection {
   const iconMap: Record<string, React.ReactNode> = {
@@ -509,14 +493,47 @@ export function DrugOCR() {
     clearResultFromStorage();
   };
 
-  // ===== 解析内联加粗 =====
+  // ===== 🟢 新增高亮逻辑 =====
+  const highlightText = (text: string): React.ReactNode => {
+    if (!searchTerm.trim()) return text;
+    const escaped = searchTerm.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const parts = text.split(new RegExp(`(${escaped})`, 'gi'));
+    return parts.map((part, i) => {
+      if (part.toLowerCase() === searchTerm.toLowerCase()) {
+        return (
+          <mark
+            key={i}
+            style={{
+              background: '#fef08a',
+              color: '#92400e',
+              borderRadius: '2px',
+              padding: '0 2px',
+            }}
+          >
+            {part}
+          </mark>
+        );
+      }
+      return part;
+    });
+  };
+
+  // ===== 解析内联加粗（并应用高亮） =====
   const parseInline = (text: string): React.ReactNode => {
     const parts = text.split(/(\*\*[^*]+\*\*)/g);
     return parts.map((part, i) => {
-      if (part.startsWith("**") && part.endsWith("**")) {
-        return <strong key={i} style={{ fontWeight: 600, color: '#0c6e8a' }}>{part.slice(2, -2)}</strong>;
+      if (part.startsWith('**') && part.endsWith('**')) {
+        // 加粗部分仍然保留加粗样式，内部也可高亮（因为 recursive 处理？但为了简单，我们仅对纯文本高亮）
+        // 为了保留加粗并高亮内部文字，可以递归调用 parseInline 或直接 highlightText
+        // 这里简单处理：将加粗内容去除星号后应用高亮
+        const inner = part.slice(2, -2);
+        return (
+          <strong key={i} style={{ fontWeight: 600, color: '#0c6e8a' }}>
+            {highlightText(inner)}
+          </strong>
+        );
       }
-      return part;
+      return highlightText(part);
     });
   };
 
@@ -736,7 +753,7 @@ export function DrugOCR() {
           </div>
         </div>
 
-        {/* AI 解读区域 - 使用 renderContent 支持加粗，不再使用 HighlightText */}
+        {/* AI 解读区域 - 使用 renderContent 支持加粗，现在也支持高亮 */}
         {(result || isProcessing) && (
           <div className="flex-1 rounded-xl border border-border bg-card p-3 flex flex-col min-h-0">
             <p className="mb-2" style={{ fontFamily: "'DM Sans', sans-serif", fontWeight: 600, fontSize: "0.78rem", color: "#5a7289" }}>AI 解读</p>

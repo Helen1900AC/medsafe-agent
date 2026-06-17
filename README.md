@@ -191,6 +191,10 @@ MedSafe Agent 是一个基于 **RAG + 工具调用 + Multi-Agent 协作** 的医
 ├── download_bge.py                            # [可选] BGE模型下载脚本
 ├── backend_api.py                             # FastAPI 后端服务（核心入口）
 ├── requirements.txt                           # Python 依赖列表
+├── start.sh                                   # 一键启动脚本（后端 + 前端）
+├── stop.sh                                    # 一键停止脚本
+├── backend.log                                # 后端运行日志（启动脚本生成）
+├── frontend.log                               # 前端运行日志（启动脚本生成）
 └── README.md                                  # 项目说明文档
 ```
 
